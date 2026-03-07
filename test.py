@@ -1,4 +1,5 @@
 # https://paddlepaddle.github.io/PaddleX/3.0/en/pipeline_usage/tutorials/ocr_pipelines/PP-StructureV3.html#22-python-script-integration
+# https://github.com/PaddlePaddle/PaddleOCR/discussions/17350
 
 from paddlex import create_pipeline
 

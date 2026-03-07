@@ -1,0 +1,40 @@
+{
+    "input_path": "./GES286_Syllabus_Sp26_CKaylor.pdf",
+    "page_index": 9,
+    "model_settings": {
+        "use_doc_preprocessor": false,
+        "use_seal_recognition": true,
+        "use_table_recognition": true,
+        "use_formula_recognition": false
+    },
+    "parsing_res_list": [],
+    "layout_det_res": {
+        "input_path": null,
+        "page_index": null,
+        "boxes": []
+    },
+    "overall_ocr_res": {
+        "input_path": null,
+        "page_index": null,
+        "model_settings": {
+            "use_doc_preprocessor": false,
+            "use_textline_orientation": false
+        },
+        "dt_polys": [],
+        "text_det_params": {
+            "limit_side_len": 960,
+            "limit_type": "max",
+            "thresh": 0.3,
+            "max_side_limit": 4000,
+            "box_thresh": 0.6,
+            "unclip_ratio": 1.5
+        },
+        "text_type": "general",
+        "text_rec_score_thresh": 0,
+        "return_word_box": false,
+        "rec_texts": [],
+        "rec_scores": [],
+        "rec_polys": [],
+        "rec_boxes": []
+    }
+}
