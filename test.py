@@ -24,8 +24,14 @@ try:
             'content': f"Here is the syllabus for my Linear Algebra course:\n\n{syllabus_text}\n\n"
                        f"Please extract all assignments, quizzes, and exams along with their due dates "
         }],
-        think=False
+        think=False,
+        format="json",
+        options= {
+            "top_p": 0.1,
+            "temperature": 0
+        }
     )
     print(response['message']['content'])
+    print(f"Took {response['total_duration'] * 1e9}s")
 except Exception as e:
     print(f"Error communicating with Ollama: {e}")
