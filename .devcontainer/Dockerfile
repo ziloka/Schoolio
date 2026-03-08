@@ -1,11 +1,10 @@
-# FROM mcr.microsoft.com/devcontainers/python:3-3.10-trixie
-FROM nvidia/cuda:12.6.3-cudnn-devel-ubuntu24.04
+# https://docs.astral.sh/uv/guides/integration/docker/#caching
+
+# dependent on inference engine
+# currently using vLLM, requires cuda 12.8 for prebuilt
+FROM nvidia/cuda:12.9.0-cudnn-devel-ubuntu24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
-ENV PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True
-
-# sudo find /usr/ -name 'libcuda.so.*
-# ENV LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/cuda-12.6/compat/
 
 RUN echo "/usr/local/cuda-12.6/compat/" >> /etc/ld.so.conf \
     && ldconfig \
@@ -14,7 +13,10 @@ RUN echo "/usr/local/cuda-12.6/compat/" >> /etc/ld.so.conf \
 
 COPY pyproject.toml uv.lock .python-version ./
 
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
-    && . $HOME/.local/bin/env \
-    && uv venv \
-    && uv sync
+ENV UV_LINK_MODE=copy \
+    UV_CACHE_DIR=/root/.cache/uv
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+RUN uv sync --locked --no-install-project
+# RUN uv sync

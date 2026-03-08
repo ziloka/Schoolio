@@ -2,29 +2,19 @@
 # requires = ["hatchling"]
 # build-backend = "hatchling.build"
 
-# Lock my-internal-package to our GitLab package registry
-[tool.uv.sources]
-paddlepaddle-gpu = { index = "paddlepaddle-cu126" }
-
-# Specify where our Gitlab package registry is
-[[tool.uv.index]]
-name = "paddlepaddle-cu126"
-url = "https://www.paddlepaddle.org.cn/packages/stable/cu126/"
-explicit = true
-
 [project]
 name = "spam-eggs"
 version = "2020.0.0"
 dependencies = [
-  "numpy",
   "pymupdf",
   "pdfplumber>=0.11.8",
-  # "paddlepaddle-gpu==3.3.0",
-  # "paddleocr[all]",
-  "paddleocr==3.3.3",
-  "paddlepaddle==3.2.0",
-  "paddlex[ocr]",
   "ollama>=0.6.1",
+  "docling-core>=2.68.0",
+  "docling>=2.77.0",
+  "torch",
+  "transformers",
+  "opencv-python-headless>=4.6",
+  "ultralytics",
 ]
 requires-python = ">=3.10, <3.11"
 # authors = [
@@ -67,4 +57,7 @@ classifiers = [
 
 # [project.entry-points."spam.magical"]
 # tomatoes = "spam:main_tomatoes"
+
+[tool.uv]
+override-dependencies = ["opencv-python-headless>=4.6"]
 
