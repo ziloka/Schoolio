@@ -32,6 +32,6 @@ try:
         }
     )
     print(response['message']['content'])
-    print(f"Took {response['total_duration'] * 1e9}s")
+    print(f"Took {response['total_duration'] / 1e9}s")
 except Exception as e:
     print(f"Error communicating with Ollama: {e}")

@@ -18,7 +18,7 @@ syllabus_text = extract_text_from_pdf(pdf_file)
 try:
     print(f"Got syllabus text, sending to model ")
     response = client.chat(
-        model="granite4:350m",
+        model="smollm2:135m",
         messages=[{
             'role': 'user',
             'content': f"Here is the syllabus for my Linear Algebra course:\n\n{syllabus_text}\n\n"
@@ -32,6 +32,6 @@ try:
         }
     )
     print(response['message']['content'])
-    print(f"Took {response['total_duration'] * 1e9}s")
+    print(f"Took {response['total_duration'] / 1e9}s")
 except Exception as e:
     print(f"Error communicating with Ollama: {e}")
