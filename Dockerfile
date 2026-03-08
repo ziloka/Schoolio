@@ -1,12 +1,19 @@
-# Install uv
-FROM nvidia/cuda:12.8.1-cudnn-devel-ubuntu24.04
+# No system CUDA needed — PyTorch bundles its own CUDA runtime.
+FROM python:3.10-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       libgl-dev libglib2.0-0t64 poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 ENV UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
     UV_CACHE_DIR=/workspace/.uv/cache
 
-# Change the working directory to the `app` directory
 WORKDIR /app
 
 # Install dependencies
