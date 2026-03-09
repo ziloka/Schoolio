@@ -2,7 +2,13 @@
   "permissions": {
     "allow": [
       "WebSearch",
-      "WebFetch(domain:docs.ollama.com)"
+      "WebFetch(domain:docs.ollama.com)",
+      "Bash(ls:*)",
+      "Bash(python -c \"import ast; ast.parse\\(open\\(''C:/Users/conno/Downloads/test/schedule_detection.py''\\).read\\(\\)\\); print\\(''schedule_detection.py: OK''\\)\")",
+      "Bash(python:*)",
+      "Bash(python -c:*)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:ollama.com)"
     ]
   }
 }

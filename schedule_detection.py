@@ -1,12 +1,5 @@
 import re
-import sys
-import os
-import fitz  # pymupdf
-from ollama import Client
 
-client = Client(host="http://host.docker.internal:11434")
-
-# ── Schedule page detection (ported from granite-docling-ollama.py) ──
 
 SCHEDULE_KEYWORDS = [
     "schedule",
@@ -56,13 +49,18 @@ def find_schedule_keyword_y(page):
 
 
 def find_schedule_pages(doc):
-    """Find schedule pages using keyword + date matching.
+    """Find the best continuous run of schedule pages.
+
+    Collects all continuous runs (started by a keyword+dates page,
+    continued by pages with >= MIN_CONTINUATION_DATES), then returns
+    only the run with the highest total date count.
 
     Returns list of dicts with keys:
         page_no, reason, keyword_y, matched_keyword, date_count,
         sample_dates, running_date_total
     """
-    selected = []
+    runs = []          # list of (total_dates, [page_dicts])
+    current_run = []
     in_schedule = False
     running_date_total = 0
 
@@ -74,10 +72,13 @@ def find_schedule_pages(doc):
         dates = _DATE_PATTERN.findall(text)
 
         if has_schedule_kw and dates:
+            # Finish any previous run before starting a new one
+            if current_run:
+                runs.append((running_date_total, current_run))
             in_schedule = True
             running_date_total = len(dates)
             keyword_y, matched_kw = find_schedule_keyword_y(page)
-            selected.append({
+            current_run = [{
                 "page_no": page_no,
                 "reason": "schedule start",
                 "keyword_y": keyword_y,
@@ -85,10 +86,10 @@ def find_schedule_pages(doc):
                 "date_count": len(dates),
                 "sample_dates": dates[:5],
                 "running_date_total": running_date_total,
-            })
+            }]
         elif in_schedule and len(dates) >= MIN_CONTINUATION_DATES:
             running_date_total += len(dates)
-            selected.append({
+            current_run.append({
                 "page_no": page_no,
                 "reason": "schedule continuation",
                 "keyword_y": None,
@@ -98,10 +99,21 @@ def find_schedule_pages(doc):
                 "running_date_total": running_date_total,
             })
         elif in_schedule:
+            runs.append((running_date_total, current_run))
+            current_run = []
             in_schedule = False
             running_date_total = 0
 
-    return selected
+    # Don't forget the last run
+    if current_run:
+        runs.append((running_date_total, current_run))
+
+    if not runs:
+        return []
+
+    # Pick the run with the most total dates
+    best_total, best_run = max(runs, key=lambda r: r[0])
+    return best_run
 
 
 def extract_schedule_text(doc, schedule_pages):
@@ -121,75 +133,3 @@ def extract_schedule_text(doc, schedule_pages):
 
         texts.append(text.strip())
     return "\n\n".join(texts)
-
-
-def main():
-    # Accept PDF path as CLI arg, or default to processing all PDFs in input_pdfs/
-    if len(sys.argv) > 1:
-        pdf_files = [sys.argv[1]]
-    else:
-        input_dir = "./input_pdfs"
-        pdf_files = [
-            os.path.join(input_dir, f)
-            for f in os.listdir(input_dir)
-            if f.lower().endswith(".pdf")
-        ]
-        if not pdf_files:
-            print(f"No PDFs found in {input_dir}")
-            return
-
-    for pdf_file in pdf_files:
-        print(f"\nProcessing {pdf_file}...")
-        doc = fitz.open(pdf_file)
-        print(f"  {len(doc)} pages total")
-
-        # Step 1: Find schedule pages
-        schedule_pages = find_schedule_pages(doc)
-        page_nums = [p["page_no"] + 1 for p in schedule_pages]
-        print(f"  Schedule pages: {page_nums} ({len(schedule_pages)} of {len(doc)})")
-
-        if not schedule_pages:
-            print("  No schedule pages found.")
-            doc.close()
-            continue
-
-        # Step 2: Extract text from schedule pages only
-        schedule_text = extract_schedule_text(doc, schedule_pages)
-        doc.close()
-
-        # Step 3: Send to LLM
-        # https://www.promptingguide.ai/guides/context-engineering-guide
-        print(f"  Sending {len(schedule_text)} chars to model...")
-        try:
-            response = client.chat(
-                model="granite4:350m",
-                messages=[{
-                    'role': 'user',
-                    'content': (
-                        "Extract every graded item from this course schedule. "
-                        "Include ALL assignments, quizzes, exams, labs, projects, and homework.\n\n"
-                        "For each item return: \"name\" (the task name), "
-                        "\"due_date\" (the date as MM/DD like \"1/28\" or \"2/4\"), "
-                        "\"type\" (assignment/quiz/exam/lab/project/homework).\n\n"
-                        "Return {\"assignments\": [...all items...]}. "
-                        "List EVERY graded item from EVERY week. Do not skip any.\n\n"
-                        f"{schedule_text}"
-                    )
-                }],
-                think=False,
-                format="json",
-                options={
-                    "top_p": 0.1,
-                    "temperature": 0
-                }
-            )
-            print(response['message']['content'])
-            print(f"  Took {response['total_duration'] / 1e9:.1f}s")
-        except Exception as e:
-            print(f"  Error communicating with Ollama: {e}")
-
-    print("\nDone.")
-
-
-if __name__ == "__main__":
-    main()

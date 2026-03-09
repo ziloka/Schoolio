@@ -8,8 +8,6 @@
 		"context": ".."
 	},
 
-	"runArgs": ["--gpus", "all"],
-
 	// 👇 Use 'forwardPorts' to make a list of ports inside the container available locally.
 	"forwardPorts": [
 		"11434:11434"
@@ -26,8 +24,6 @@
 	},
 
 	"mounts": [
-		"source=${localWorkspaceFolderBasename}-uv-cache,target=/root/.cache/uv,type=volume",
-		"source=${localWorkspaceFolderBasename}-hf-cache,target=/root/.cache/huggingface,type=volume",
-		"source=${localWorkspaceFolderBasename}-torch-cache,target=/root/.cache/torch,type=volume"
+		"source=${localWorkspaceFolderBasename}-uv-cache,target=/root/.cache/uv,type=volume"
 	]
 }
