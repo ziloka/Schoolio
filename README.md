@@ -39,6 +39,13 @@ python ollama_vision_extract.py --dpi 150             # lower DPI for faster pro
 Both scripts accept `--base-url` and `--api-key` to work with any OpenAI-compatible API:
 
 ```bash
+
+# Gemini API
+python ollama_extract.py --base-url https://generativelanguage.googleapis.com/v1beta/openai/ --api-key AI... --model gemini-2.5-flash
+
+# Openrouter
+python ollama_extract.py --base-url https://openrouter.ai/api/v1 --api-key sk-... --model google/gemma-3-27b-it:free
+
 # Groq
 python ollama_extract.py --base-url https://api.groq.com/openai/v1 --api-key gsk_... --model llama-3.3-70b-versatile
 

@@ -1,4 +1,29 @@
+import io
+import os
 import re
+from enum import Enum
+from typing import List
+
+from pydantic import BaseModel
+
+
+class GradedItemType(str, Enum):
+    assignment = "assignment"
+    quiz = "quiz"
+    exam = "exam"
+    lab = "lab"
+    project = "project"
+    homework = "homework"
+
+
+class GradedItem(BaseModel):
+    name: str
+    due_date: str  # MM/DD format
+    type: GradedItemType
+
+
+class ExtractionResult(BaseModel):
+    items: List[GradedItem]
 
 
 SCHEDULE_KEYWORDS = [
@@ -10,7 +35,7 @@ SCHEDULE_KEYWORDS = [
 ]
 
 _SCHEDULE_PATTERN = re.compile(
-    "|".join(re.escape(kw) for kw in SCHEDULE_KEYWORDS),
+    r"\b(?:" + "|".join(re.escape(kw) for kw in SCHEDULE_KEYWORDS) + r")\b",
     re.IGNORECASE,
 )
 
@@ -133,3 +158,58 @@ def extract_schedule_text(doc, schedule_pages):
 
         texts.append(text.strip())
     return "\n\n".join(texts)
+
+
+def save_debug_pages(doc, schedule_pages, pdf_path, output_dir="debug_output", dpi=150):
+    """Render annotated debug images for schedule pages only.
+
+    The keyword crop line is drawn in red. Detected dates are highlighted
+    in yellow. Each page gets a green border and a label with its reason
+    and date count.
+    """
+    if not schedule_pages:
+        print("  No schedule pages to debug.")
+        return
+
+    os.makedirs(output_dir, exist_ok=True)
+    basename = os.path.splitext(os.path.basename(pdf_path))[0]
+
+    for info in schedule_pages:
+        page_no = info["page_no"]
+        page = doc[page_no]
+
+        # Draw keyword crop line (red)
+        if info.get("keyword_y") is not None:
+            y = info["keyword_y"]
+            page.draw_line(
+                (0, y), (page.rect.width, y),
+                color=(1, 0, 0), width=2,
+            )
+            page.insert_text(
+                (4, y - 4),
+                f'keyword: "{info.get("matched_keyword", "?")}" — crop line',
+                fontsize=9, color=(1, 0, 0),
+            )
+
+        # Highlight date matches (yellow boxes)
+        text = page.get_text()
+        for m in _DATE_PATTERN.finditer(text):
+            rects = page.search_for(m.group())
+            for r in rects:
+                page.draw_rect(r, color=(0.8, 0.7, 0), width=0.5)
+
+        # Green border
+        page.draw_rect(page.rect, color=(0, 0.7, 0), width=3)
+
+        # Label in top-left
+        reason = info.get("reason", "schedule")
+        date_count = info.get("date_count", "?")
+        label = f"[SCHEDULE: {reason}, {date_count} dates]"
+        page.insert_text((8, 14), label, fontsize=10, color=(0, 0.5, 0))
+
+        # Render to PNG
+        pix = page.get_pixmap(dpi=dpi)
+        out_path = os.path.join(output_dir, f"{basename}_p{page_no + 1}.png")
+        pix.save(out_path)
+
+    print(f"  Debug images saved to {output_dir}/ ({len(schedule_pages)} pages)")

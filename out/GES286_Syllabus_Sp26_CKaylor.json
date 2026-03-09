@@ -1,0 +1,124 @@
+{
+  "items": [
+    {
+      "name": "Wk1 Quiz",
+      "due_date": "8/28",
+      "type": "quiz"
+    },
+    {
+      "name": "Wk2 Quiz",
+      "due_date": "2/4",
+      "type": "quiz"
+    },
+    {
+      "name": "HW1",
+      "due_date": "2/6",
+      "type": "homework"
+    },
+    {
+      "name": "Wk3 Quiz",
+      "due_date": "2/11",
+      "type": "quiz"
+    },
+    {
+      "name": "Lab1",
+      "due_date": "2/13",
+      "type": "lab"
+    },
+    {
+      "name": "Wk4 Quiz",
+      "due_date": "2/18",
+      "type": "quiz"
+    },
+    {
+      "name": "HW2",
+      "due_date": "2/20",
+      "type": "homework"
+    },
+    {
+      "name": "Wk6 Quiz",
+      "due_date": "3/4",
+      "type": "quiz"
+    },
+    {
+      "name": "Lab 2",
+      "due_date": "3/6",
+      "type": "lab"
+    },
+    {
+      "name": "Wk7 Quiz",
+      "due_date": "3/11",
+      "type": "quiz"
+    },
+    {
+      "name": "HW3",
+      "due_date": "3/13",
+      "type": "homework"
+    },
+    {
+      "name": "Wk8 Quiz",
+      "due_date": "3/25",
+      "type": "quiz"
+    },
+    {
+      "name": "HW4",
+      "due_date": "3/27",
+      "type": "homework"
+    },
+    {
+      "name": "Wk9 Quiz",
+      "due_date": "4/1",
+      "type": "quiz"
+    },
+    {
+      "name": "Lab 3",
+      "due_date": "4/3",
+      "type": "lab"
+    },
+    {
+      "name": "Wk10 Quiz",
+      "due_date": "4/8",
+      "type": "quiz"
+    },
+    {
+      "name": "HW5",
+      "due_date": "4/10",
+      "type": "homework"
+    },
+    {
+      "name": "Wk11 Quiz",
+      "due_date": "4/15",
+      "type": "quiz"
+    },
+    {
+      "name": "Lab 4",
+      "due_date": "4/17",
+      "type": "lab"
+    },
+    {
+      "name": "Wk13 Quiz",
+      "due_date": "4/22",
+      "type": "quiz"
+    },
+    {
+      "name": "Lab 5",
+      "due_date": "4/24",
+      "type": "lab"
+    },
+    {
+      "name": "Wk14 Quiz",
+      "due_date": "4/29",
+      "type": "quiz"
+    },
+    {
+      "name": "Lab 6",
+      "due_date": "5/8",
+      "type": "lab"
+    },
+    {
+      "name": "Lab Practical",
+      "due_date": "5/13",
+      "type": "exam"
+    }
+  ]
+}

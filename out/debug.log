@@ -1,0 +1,5 @@
+2026-03-09 22:09:13,969 INFO [GES286_Syllabus_Sp26_CKaylor] Processing
+2026-03-09 22:09:14,719 INFO [GES286_Syllabus_Sp26_CKaylor] Schedule pages: [7]
+2026-03-09 22:09:14,720 DEBUG [GES286_Syllabus_Sp26_CKaylor]   page 7: {'page_no': 6, 'reason': 'schedule start', 'keyword_y': 126.724609375, 'matched_keyword': 'schedule', 'date_count': 37, 'sample_dates': ['1/28', '8/28', '2/4', '2/4', '2/6'], 'running_date_total': 37}
+2026-03-09 22:09:15,878 INFO [GES286_Syllabus_Sp26_CKaylor] Timing: pdf_parse=1.908s
+2026-03-09 22:09:37,382 INFO [GES286_Syllabus_Sp26_CKaylor] Timing: pdf_parse=1.908s llm_call=21.394s total=23.305s

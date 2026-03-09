@@ -1,4 +1,5 @@
 Gemini Flash Lite (currently gemini-2.5-flash-latest) is good (input $0.10 / output $0.40) per 1M tokens
+    - this is fast & accurate
 
 ## Vision models for table extraction (via Ollama)
 
