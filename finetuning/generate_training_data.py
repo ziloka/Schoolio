@@ -27,8 +27,11 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from dotenv import load_dotenv
 import fitz
 from openai import OpenAI
+
+load_dotenv()
 
 from schedule_detection import find_schedule_pages, extract_schedule_text
 
@@ -57,16 +60,17 @@ def main():
         description="Generate fine-tuning data using a large teacher model."
     )
     parser.add_argument(
-        "--model", required=True,
-        help="Teacher model name (use something large and capable)"
+        "--model", default=os.environ.get("LLM_MODEL"),
+        required="LLM_MODEL" not in os.environ,
+        help="Teacher model name (default: $LLM_MODEL)"
     )
     parser.add_argument(
-        "--base-url", default="http://localhost:11434/v1",
-        help="OpenAI-compatible API base URL"
+        "--base-url", default=os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1"),
+        help="OpenAI-compatible API base URL (default: $LLM_BASE_URL or http://localhost:11434/v1)"
     )
     parser.add_argument(
-        "--api-key", default="ollama",
-        help="API key"
+        "--api-key", default=os.environ.get("LLM_API_KEY", "ollama"),
+        help="API key (default: $LLM_API_KEY or ollama)"
     )
     parser.add_argument(
         "--output", default=os.path.join(os.path.dirname(__file__), "training_data.jsonl"),

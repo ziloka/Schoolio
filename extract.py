@@ -7,13 +7,88 @@ import time
 import traceback
 from typing import List
 
+from dotenv import load_dotenv
 import fitz  # pymupdf
 from openai import OpenAI
+
+load_dotenv()
 
 from schedule_detection import (
     find_schedule_pages, extract_schedule_text, save_debug_pages,
     GradedItem, ExtractionResult,
 )
+
+# Lazy import for Google GenAI SDK (only needed for Gemini models)
+_google_genai = None
+
+
+def _get_google_genai():
+    global _google_genai
+    if _google_genai is None:
+        from google import genai as _mod
+        _google_genai = _mod
+    return _google_genai
+
+
+def _is_google_api(base_url):
+    """Check if the base URL points to Google's Generative AI API."""
+    return base_url and ("googleapis.com" in base_url or "generativelanguage" in base_url)
+
+
+def _call_google_llm(api_key, model, prompt, log):
+    """Call Google's native GenAI SDK with thinking disabled."""
+    genai = _get_google_genai()
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key)
+
+    thinking_config = types.ThinkingConfig(thinking_budget=0)
+    config = types.GenerateContentConfig(
+        thinking_config=thinking_config,
+        temperature=0,
+        top_p=0,
+        response_mime_type="application/json",
+        response_schema=ExtractionResult.model_json_schema(),
+    )
+
+    try:
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=config,
+        )
+        return response.text
+    except Exception as e:
+        log.debug("Google GenAI with json schema failed: %s", e)
+        # Retry without response_schema
+        config_fallback = types.GenerateContentConfig(
+            thinking_config=thinking_config,
+            temperature=0,
+            top_p=0,
+            response_mime_type="application/json",
+        )
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=config_fallback,
+            )
+            return response.text
+        except Exception as e2:
+            log.debug("Google GenAI with json mime failed: %s", e2)
+            # Last resort: no JSON constraint
+            config_plain = types.GenerateContentConfig(
+                thinking_config=thinking_config,
+                temperature=0,
+                top_p=0,
+            )
+            response = client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=config_plain,
+            )
+            return response.text
+
 
 DEFAULT_BASE_URL = "http://host.docker.internal:11434/v1"
 
@@ -70,7 +145,7 @@ def parse_result(result, pdf_file):
     return None
 
 
-def process_one_pdf(pdf_file, client, model, debug, out_dir):
+def process_one_pdf(pdf_file, client, model, debug, out_dir, base_url=None, api_key=None):
     """Process a single PDF: parse, extract schedule, call LLM, write result."""
     log = pdf_logger(pdf_file)
     t_start = time.perf_counter()
@@ -102,23 +177,39 @@ def process_one_pdf(pdf_file, client, model, debug, out_dir):
     log.info("Timing: pdf_parse=%.3fs", t_pdf_done - t_pdf)
 
     # --- LLM call ---
-    messages = [{
-        "role": "user",
-        "content": (
-            "Extract every graded item from this course schedule.\n\n"
-            "Return a JSON object with an \"items\" array. Each item has exactly 3 fields:\n"
-            '  {"items": [{"name": "...", "due_date": "MM/DD", "type": "..."}]}\n\n'
-            "Rules:\n"
-            '- "type" must be one of: assignment, quiz, exam, lab, project, homework\n'
-            '- "due_date" must be MM/DD format like "1/28" or "2/4"\n'
-            "- Include every graded item from every week. Do not skip any.\n"
-            "- Return ONLY valid JSON, no other text.\n\n"
-            f"{schedule_text}"
-        )
-    }]
-    base_kwargs = dict(model=model, messages=messages, temperature=0, top_p=0)
+    prompt = (
+        "Extract every graded item from this course schedule.\n\n"
+        "Return a JSON object with an \"items\" array. Each item has exactly 3 fields:\n"
+        '  {"items": [{"name": "...", "due_date": "MM/DD", "type": "..."}]}\n\n'
+        "Rules:\n"
+        '- "type" must be one of: assignment, quiz, exam, lab, project, homework\n'
+        '- "due_date" must be MM/DD format like "1/28" or "2/4"\n'
+        "- Include every graded item from every week. Do not skip any.\n"
+        "- Return ONLY valid JSON, no other text.\n\n"
+        f"{schedule_text}"
+    )
 
     t_llm = time.perf_counter()
+
+    if _is_google_api(base_url):
+        # Use Google's native SDK with thinking disabled
+        try:
+            result = _call_google_llm(api_key, model, prompt, log)
+            t_llm_done = time.perf_counter()
+            log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
+                      t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
+            return pdf_file, total_pages, page_nums, result, None
+        except Exception as e:
+            t_llm_done = time.perf_counter()
+            log.error("Google GenAI call failed: %s", e)
+            log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
+                      t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
+            return pdf_file, total_pages, page_nums, None, f"Google GenAI error: {e}"
+
+    # OpenAI-compatible API path
+    messages = [{"role": "user", "content": prompt}]
+    base_kwargs = dict(model=model, messages=messages, temperature=0, top_p=0)
+
     for response_format in [
         {"type": "json_schema", "json_schema": {"name": "extraction_result", "schema": ExtractionResult.model_json_schema()}},
         {"type": "json_object"},
@@ -150,16 +241,16 @@ def main():
         description="Extract graded items from course schedule PDFs."
     )
     parser.add_argument(
-        "--model", default="granite4:350m",
-        help="Model name (default: granite4:350m)"
+        "--model", default=os.environ.get("LLM_MODEL", "granite4:350m"),
+        help="Model name (default: $LLM_MODEL or granite4:350m)"
     )
     parser.add_argument(
-        "--base-url", default=DEFAULT_BASE_URL,
-        help=f"OpenAI-compatible API base URL (default: {DEFAULT_BASE_URL})"
+        "--base-url", default=os.environ.get("LLM_BASE_URL", DEFAULT_BASE_URL),
+        help=f"OpenAI-compatible API base URL (default: $LLM_BASE_URL or {DEFAULT_BASE_URL})"
     )
     parser.add_argument(
-        "--api-key", default="ollama",
-        help="API key (default: ollama)"
+        "--api-key", default=os.environ.get("LLM_API_KEY", "ollama"),
+        help="API key (default: $LLM_API_KEY or ollama)"
     )
     parser.add_argument(
         "--debug", action="store_true",
@@ -184,7 +275,8 @@ def main():
     if args.debug:
         setup_debug_logging(args.out_dir)
 
-    client = OpenAI(base_url=args.base_url, api_key=args.api_key)
+    use_google = _is_google_api(args.base_url)
+    client = None if use_google else OpenAI(base_url=args.base_url, api_key=args.api_key)
 
     if args.pdf:
         pdf_files = [args.pdf]
@@ -203,7 +295,8 @@ def main():
 
     for pdf_file in pdf_files:
         pdf_file, total_pages, page_nums, result, error = process_one_pdf(
-            pdf_file, client, args.model, args.debug, args.out_dir
+            pdf_file, client, args.model, args.debug, args.out_dir,
+            base_url=args.base_url, api_key=args.api_key,
         )
 
         print(f"\n{pdf_file}")

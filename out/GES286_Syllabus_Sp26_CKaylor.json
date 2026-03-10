@@ -1,44 +1,44 @@
 {
   "items": [
     {
-      "name": "Wk1 Quiz",
+      "name": "Wk1",
       "due_date": "8/28",
       "type": "quiz"
     },
     {
-      "name": "Wk2 Quiz",
-      "due_date": "2/4",
-      "type": "quiz"
-    },
-    {
-      "name": "HW1",
+      "name": "HW1: Collection/Analysis",
       "due_date": "2/6",
       "type": "homework"
     },
     {
-      "name": "Wk3 Quiz",
-      "due_date": "2/11",
+      "name": "Wk2",
+      "due_date": "2/4",
       "type": "quiz"
     },
     {
-      "name": "Lab1",
+      "name": "Lab1: Collection/Analysis",
       "due_date": "2/13",
       "type": "lab"
     },
     {
-      "name": "Wk4 Quiz",
-      "due_date": "2/18",
+      "name": "Wk3",
+      "due_date": "2/11",
       "type": "quiz"
     },
     {
-      "name": "HW2",
+      "name": "HW2: Obtaining Data",
       "due_date": "2/20",
       "type": "homework"
     },
     {
-      "name": "Wk6 Quiz",
-      "due_date": "3/4",
+      "name": "Wk4",
+      "due_date": "2/18",
       "type": "quiz"
+    },
+    {
+      "name": "Lab 2 Data Collection",
+      "due_date": "2/18",
+      "type": "lab"
     },
     {
       "name": "Lab 2",
@@ -46,17 +46,27 @@
       "type": "lab"
     },
     {
-      "name": "Wk7 Quiz",
-      "due_date": "3/11",
+      "name": "Wk6",
+      "due_date": "3/4",
       "type": "quiz"
     },
     {
-      "name": "HW3",
+      "name": "HW3: Data Collection & Analysis",
       "due_date": "3/13",
       "type": "homework"
     },
     {
-      "name": "Wk8 Quiz",
+      "name": "Wk7",
+      "due_date": "3/11",
+      "type": "quiz"
+    },
+    {
+      "name": "Lab 3: Data Collection",
+      "due_date": "4/3",
+      "type": "lab"
+    },
+    {
+      "name": "Wk8",
       "due_date": "3/25",
       "type": "quiz"
     },
@@ -66,17 +76,17 @@
       "type": "homework"
     },
     {
-      "name": "Wk9 Quiz",
+      "name": "Wk9",
       "due_date": "4/1",
       "type": "quiz"
     },
     {
-      "name": "Lab 3",
+      "name": "Lab 3: Analysis",
       "due_date": "4/3",
       "type": "lab"
     },
     {
-      "name": "Wk10 Quiz",
+      "name": "Wk10",
       "due_date": "4/8",
       "type": "quiz"
     },
@@ -86,39 +96,44 @@
       "type": "homework"
     },
     {
-      "name": "Wk11 Quiz",
-      "due_date": "4/15",
-      "type": "quiz"
-    },
-    {
       "name": "Lab 4",
       "due_date": "4/17",
       "type": "lab"
     },
     {
-      "name": "Wk13 Quiz",
-      "due_date": "4/22",
+      "name": "Wk11",
+      "due_date": "4/15",
       "type": "quiz"
     },
     {
-      "name": "Lab 5",
+      "name": "Lab 5 Data Collection",
       "due_date": "4/24",
       "type": "lab"
     },
     {
-      "name": "Wk14 Quiz",
+      "name": "Wk13",
+      "due_date": "4/22",
+      "type": "quiz"
+    },
+    {
+      "name": "Lab 6 Data Collection",
+      "due_date": "5/8",
+      "type": "lab"
+    },
+    {
+      "name": "Wk14",
       "due_date": "4/29",
       "type": "quiz"
     },
     {
-      "name": "Lab 6",
+      "name": "Lab 6 Due",
       "due_date": "5/8",
       "type": "lab"
     },
     {
       "name": "Lab Practical",
       "due_date": "5/13",
-      "type": "exam"
+      "type": "lab"
     }
   ]
 }

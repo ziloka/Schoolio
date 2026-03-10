@@ -1,182 +1,182 @@
 {
   "items": [
     {
-      "name": "Reading Quiz #1",
+      "name": "Reading Quiz #1 (Syllabus)",
       "due_date": "1/27",
       "type": "quiz"
     },
     {
-      "name": "Reading Quiz #2",
+      "name": "Reading Quiz #2 (1.1 - 1.2)",
       "due_date": "1/29",
       "type": "quiz"
     },
     {
-      "name": "HW #1",
+      "name": "HW #1 (1.1 - 1.2)",
       "due_date": "2/5",
       "type": "homework"
     },
     {
-      "name": "Reading Quiz #3",
+      "name": "Reading Quiz #3 (1.3 - 1.4)",
       "due_date": "2/5",
       "type": "quiz"
     },
     {
-      "name": "HW #2",
+      "name": "HW #2 (1.3 - 1.4)",
       "due_date": "2/10",
       "type": "homework"
     },
     {
-      "name": "Quiz #1",
+      "name": "Quiz #1 (1.1 - 1.4)",
       "due_date": "2/10",
       "type": "quiz"
     },
     {
-      "name": "Reading Quiz #4",
+      "name": "Reading Quiz #4 (1.5, 1.7)",
       "due_date": "2/10",
       "type": "quiz"
     },
     {
-      "name": "HW #3",
+      "name": "HW #3 (1.5, 1.7)",
       "due_date": "2/17",
       "type": "homework"
     },
     {
-      "name": "Reading Quiz #5",
+      "name": "Reading Quiz #5 (1.8 - 1.9)",
       "due_date": "2/17",
       "type": "quiz"
     },
     {
-      "name": "Exam #1",
+      "name": "HW #4 (1.8 - 1.9)",
+      "due_date": "2/24",
+      "type": "homework"
+    },
+    {
+      "name": "Exam #1 (Ch. 1)",
       "due_date": "2/24",
       "type": "exam"
     },
     {
-      "name": "HW #4",
-      "due_date": "2/24",
-      "type": "homework"
-    },
-    {
-      "name": "Reading Quiz #6",
+      "name": "Reading Quiz #6 (2.1 - 2.2)",
       "due_date": "2/26",
       "type": "quiz"
     },
     {
-      "name": "HW #5",
+      "name": "HW #5 (2.1 - 2.2)",
       "due_date": "3/3",
       "type": "homework"
     },
     {
-      "name": "Reading Quiz #7",
+      "name": "Reading Quiz #7 (2.3, 4.1)",
       "due_date": "3/3",
       "type": "quiz"
     },
     {
-      "name": "HW #6",
+      "name": "HW #6 (2.3, 4.1)",
       "due_date": "3/10",
       "type": "homework"
     },
     {
-      "name": "Quiz #2",
+      "name": "Quiz #2 (2.1 - 2.3, 4.1)",
       "due_date": "3/10",
       "type": "quiz"
     },
     {
-      "name": "Reading Quiz #8",
+      "name": "Reading Quiz #8 (4.2)",
       "due_date": "3/10",
       "type": "quiz"
     },
     {
-      "name": "HW #7",
+      "name": "HW #7 (4.2)",
       "due_date": "3/24",
       "type": "homework"
     },
     {
-      "name": "Reading Quiz #9",
+      "name": "Reading Quiz #9 (4.3 - 4.4)",
       "due_date": "3/24",
       "type": "quiz"
     },
     {
-      "name": "Exam #2",
+      "name": "HW #8 (4.3 - 4.4)",
+      "due_date": "3/31",
+      "type": "homework"
+    },
+    {
+      "name": "Exam #2 (Ch. 2, 4.1 - 4.4)",
       "due_date": "3/31",
       "type": "exam"
     },
     {
-      "name": "HW #8",
-      "due_date": "3/31",
-      "type": "homework"
-    },
-    {
-      "name": "Reading Quiz #10",
+      "name": "Reading Quiz #10 (4.5)",
       "due_date": "4/2",
       "type": "quiz"
     },
     {
-      "name": "HW #9",
+      "name": "HW #9 (4.5)",
       "due_date": "4/7",
       "type": "homework"
     },
     {
-      "name": "Reading Quiz #11",
+      "name": "Reading Quiz #11 (3.1 - 3.2)",
       "due_date": "4/7",
       "type": "quiz"
     },
     {
-      "name": "HW #10",
+      "name": "HW #10 (3.1 - 3.2)",
       "due_date": "4/14",
       "type": "homework"
     },
     {
-      "name": "Quiz #3",
+      "name": "Quiz #3 (4.5, Ch. 3)",
       "due_date": "4/14",
       "type": "quiz"
     },
     {
-      "name": "Reading Quiz #12",
+      "name": "Reading Quiz #12 (5.1 - 5.2)",
       "due_date": "4/14",
       "type": "quiz"
     },
     {
-      "name": "HW #11",
+      "name": "HW #11 (5.1 - 5.2)",
       "due_date": "4/21",
       "type": "homework"
     },
     {
-      "name": "Reading Quiz #13",
+      "name": "Reading Quiz #13 (5.3)",
       "due_date": "4/21",
       "type": "quiz"
     },
     {
-      "name": "Exam #3",
+      "name": "HW #12 (5.3)",
+      "due_date": "4/28",
+      "type": "homework"
+    },
+    {
+      "name": "Exam #3 (4.5, Ch. 3, Ch. 5)",
       "due_date": "4/28",
       "type": "exam"
     },
     {
-      "name": "HW #12",
-      "due_date": "4/28",
-      "type": "homework"
-    },
-    {
-      "name": "Reading Quiz #14",
+      "name": "Reading Quiz #14 (6.1 - 6.2)",
       "due_date": "4/30",
       "type": "quiz"
     },
     {
-      "name": "HW #13",
+      "name": "HW #13 (6.1 - 6.2)",
       "due_date": "5/5",
       "type": "homework"
     },
     {
-      "name": "Reading Quiz #15",
+      "name": "Reading Quiz # 15 (6.3)",
       "due_date": "5/5",
       "type": "quiz"
     },
     {
-      "name": "Quiz #4",
+      "name": "Quiz #4 (6.1 - 6.3)",
       "due_date": "5/7",
       "type": "quiz"
     },
     {
-      "name": "HW #14",
+      "name": "HW #14 (6.3)",
       "due_date": "5/12",
       "type": "homework"
     },
