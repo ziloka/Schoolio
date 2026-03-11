@@ -24,34 +24,28 @@ import argparse
 import json
 import os
 import sys
+from typing import List
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import instructor
 from dotenv import load_dotenv
 import fitz
 from openai import OpenAI
 
 load_dotenv()
 
-from schedule_detection import find_schedule_pages, extract_schedule_text
+from schedule_detection import find_schedule_pages, extract_schedule_text, GradedItem
 
-SYSTEM_PROMPT = (
-    "You extract graded items from course schedule text. "
-    "Return a JSON array of objects, each with exactly 3 fields: "
-    '"name", "due_date" (MM/DD format), and "type" '
-    "(one of: assignment, quiz, exam, lab, project, homework). "
-    "Include every graded item. Do not skip any."
-)
+TEMPLATE = json.dumps([{
+    "name": "",
+    "due_date": "",
+    "type": "",
+}], indent=4)
 
 USER_PROMPT_TEMPLATE = (
-    "Extract every graded item from this course schedule.\n\n"
-    "Return a JSON array of objects. Each object has exactly 3 fields:\n"
-    '  {{"name": "...", "due_date": "MM/DD", "type": "..."}}\n\n'
-    "Rules:\n"
-    '- "type" must be one of: assignment, quiz, exam, lab, project, homework\n'
-    '- "due_date" must be MM/DD format like "1/28" or "2/4"\n'
-    "- Include every graded item from every week. Do not skip any.\n\n"
-    "{schedule_text}"
+    f"### Template:\n{TEMPLATE}\n\n"
+    "### Text:\n{schedule_text}"
 )
 
 
@@ -77,12 +71,12 @@ def main():
         help="Output JSONL file (default: finetuning/training_data.jsonl)"
     )
     parser.add_argument(
-        "--input-dir", default="./input_pdfs",
+        "--input-dir", default="../input_pdfs",
         help="Directory containing input PDFs"
     )
     args = parser.parse_args()
 
-    client = OpenAI(base_url=args.base_url, api_key=args.api_key)
+    client = instructor.from_openai(OpenAI(base_url=args.base_url, api_key=args.api_key), mode=instructor.Mode.JSON)
 
     pdf_files = [
         os.path.join(args.input_dir, f)
@@ -117,24 +111,19 @@ def main():
 
         print(f"  Querying {args.model}...")
         try:
-            response = client.chat.completions.create(
+            items = client.chat.completions.create(
                 model=args.model,
                 messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": user_content},
                 ],
+                response_model=List[GradedItem],
                 temperature=0,
-                response_format={"type": "json_object"},
             )
-            assistant_content = response.choices[0].message.content
-
-            # Validate it's parseable JSON
-            parsed = json.loads(assistant_content)
-            print(f"  Got {len(parsed) if isinstance(parsed, list) else '?'} items")
+            assistant_content = json.dumps([item.model_dump() for item in items], ensure_ascii=False)
+            print(f"  Got {len(items)} items")
 
             example = {
                 "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": user_content},
                     {"role": "assistant", "content": assistant_content},
                 ],

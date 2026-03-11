@@ -1,9 +1,9 @@
-import io
 import os
 import re
 from enum import Enum
 from typing import List
 
+import fitz
 from pydantic import BaseModel
 
 
@@ -32,6 +32,10 @@ SCHEDULE_KEYWORDS = [
     "class calendar",
     "tentative calendar",
     "course outline",
+    "weekly schedule",
+    "weekly topics",
+    "assignments due",
+    "due dates",
 ]
 
 _SCHEDULE_PATTERN = re.compile(
@@ -60,6 +64,14 @@ _DATE_PATTERN = re.compile(
 )
 
 MIN_CONTINUATION_DATES = 3
+
+# Matches bullet/numbered list items: "- foo", "• foo", "1. foo", "2) foo"
+_LIST_MARKER_PATTERN = re.compile(r'^\s*(?:[-•*▪◦]|\d+[.):])\s+\S', re.MULTILINE)
+
+
+def _has_list_structure(text):
+    """Return True if the page contains bullet or numbered list items."""
+    return bool(_LIST_MARKER_PATTERN.search(text))
 
 
 def find_schedule_keyword_y(page):
@@ -112,7 +124,7 @@ def find_schedule_pages(doc):
                 "sample_dates": dates[:5],
                 "running_date_total": running_date_total,
             }]
-        elif in_schedule and len(dates) >= MIN_CONTINUATION_DATES:
+        elif in_schedule and (len(dates) >= MIN_CONTINUATION_DATES or (dates and _has_list_structure(text))):
             running_date_total += len(dates)
             current_run.append({
                 "page_no": page_no,
@@ -141,21 +153,23 @@ def find_schedule_pages(doc):
     return best_run
 
 
+def _extract_page_text(page, keyword_y=None):
+    """Extract text from a page using PyMuPDF.
+
+    keyword_y, if given, clips extraction to content below that line.
+    """
+    clip = None
+    if keyword_y is not None:
+        clip = fitz.Rect(0, keyword_y, page.rect.width, page.rect.height)
+    return page.get_text(clip=clip)
+
+
 def extract_schedule_text(doc, schedule_pages):
     """Extract text from only the identified schedule pages."""
     texts = []
     for page_info in schedule_pages:
         page = doc[page_info["page_no"]]
-        text = page.get_text()
-
-        # For schedule start pages, only keep text below the keyword
-        keyword_y = page_info.get("keyword_y")
-        if keyword_y is not None:
-            blocks = page.get_text("blocks")
-            text = "\n".join(
-                b[4] for b in blocks if b[1] >= keyword_y
-            )
-
+        text = _extract_page_text(page, keyword_y=page_info.get("keyword_y"))
         texts.append(text.strip())
     return "\n\n".join(texts)
 

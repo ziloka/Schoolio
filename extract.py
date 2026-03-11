@@ -2,11 +2,10 @@ import argparse
 import json
 import logging
 import os
-import sys
 import time
-import traceback
 from typing import List
 
+import instructor
 from dotenv import load_dotenv
 import fitz  # pymupdf
 from openai import OpenAI
@@ -15,80 +14,8 @@ load_dotenv()
 
 from schedule_detection import (
     find_schedule_pages, extract_schedule_text, save_debug_pages,
-    GradedItem, ExtractionResult,
+    GradedItem,
 )
-
-# Lazy import for Google GenAI SDK (only needed for Gemini models)
-_google_genai = None
-
-
-def _get_google_genai():
-    global _google_genai
-    if _google_genai is None:
-        from google import genai as _mod
-        _google_genai = _mod
-    return _google_genai
-
-
-def _is_google_api(base_url):
-    """Check if the base URL points to Google's Generative AI API."""
-    return base_url and ("googleapis.com" in base_url or "generativelanguage" in base_url)
-
-
-def _call_google_llm(api_key, model, prompt, log):
-    """Call Google's native GenAI SDK with thinking disabled."""
-    genai = _get_google_genai()
-    from google.genai import types
-
-    client = genai.Client(api_key=api_key)
-
-    thinking_config = types.ThinkingConfig(thinking_budget=0)
-    config = types.GenerateContentConfig(
-        thinking_config=thinking_config,
-        temperature=0,
-        top_p=0,
-        response_mime_type="application/json",
-        response_schema=ExtractionResult.model_json_schema(),
-    )
-
-    try:
-        response = client.models.generate_content(
-            model=model,
-            contents=prompt,
-            config=config,
-        )
-        return response.text
-    except Exception as e:
-        log.debug("Google GenAI with json schema failed: %s", e)
-        # Retry without response_schema
-        config_fallback = types.GenerateContentConfig(
-            thinking_config=thinking_config,
-            temperature=0,
-            top_p=0,
-            response_mime_type="application/json",
-        )
-        try:
-            response = client.models.generate_content(
-                model=model,
-                contents=prompt,
-                config=config_fallback,
-            )
-            return response.text
-        except Exception as e2:
-            log.debug("Google GenAI with json mime failed: %s", e2)
-            # Last resort: no JSON constraint
-            config_plain = types.GenerateContentConfig(
-                thinking_config=thinking_config,
-                temperature=0,
-                top_p=0,
-            )
-            response = client.models.generate_content(
-                model=model,
-                contents=prompt,
-                config=config_plain,
-            )
-            return response.text
-
 
 DEFAULT_BASE_URL = "http://host.docker.internal:11434/v1"
 
@@ -107,46 +34,11 @@ def setup_debug_logging(out_dir):
 
 
 def pdf_logger(pdf_file):
-    """Return a LoggerAdapter that prefixes log messages with the PDF basename."""
     basename = os.path.splitext(os.path.basename(pdf_file))[0]
     return logging.LoggerAdapter(logger, {"pdf": basename})
 
 
-def strip_markdown_fences(text):
-    """Strip ```json ... ``` wrappers from model output."""
-    stripped = text.strip()
-    if stripped.startswith("```"):
-        stripped = stripped.split("\n", 1)[1] if "\n" in stripped else stripped[3:]
-        if stripped.rstrip().endswith("```"):
-            stripped = stripped.rstrip()[:-3].rstrip()
-        logger.debug("Stripped markdown fences from response")
-        return stripped
-    return text
-
-
-def parse_result(result, pdf_file):
-    """Validate LLM output against pydantic model. Returns ExtractionResult or None."""
-    log = pdf_logger(pdf_file)
-    result = strip_markdown_fences(result)
-    try:
-        validated = ExtractionResult.model_validate_json(result)
-        return validated
-    except Exception:
-        pass
-    try:
-        parsed = json.loads(result)
-        if isinstance(parsed, list):
-            return ExtractionResult(items=[GradedItem.model_validate(i) for i in parsed])
-    except Exception:
-        pass
-    print(f"  Validation error for {pdf_file}")
-    print(f"  Raw output: {result}")
-    log.error("Validation error\nRaw: %s", result)
-    return None
-
-
-def process_one_pdf(pdf_file, client, model, debug, out_dir, base_url=None, api_key=None):
-    """Process a single PDF: parse, extract schedule, call LLM, write result."""
+def process_one_pdf(pdf_file, client, model, debug, out_dir):
     log = pdf_logger(pdf_file)
     t_start = time.perf_counter()
     log.info("Processing")
@@ -176,64 +68,35 @@ def process_one_pdf(pdf_file, client, model, debug, out_dir, base_url=None, api_
     t_pdf_done = time.perf_counter()
     log.info("Timing: pdf_parse=%.3fs", t_pdf_done - t_pdf)
 
-    # --- LLM call ---
+    # --- LLM call via instructor ---
+    template = json.dumps([{
+        "name": "",
+        "due_date": "",
+        "type": "",
+    }], indent=4)
     prompt = (
-        "Extract every graded item from this course schedule.\n\n"
-        "Return a JSON object with an \"items\" array. Each item has exactly 3 fields:\n"
-        '  {"items": [{"name": "...", "due_date": "MM/DD", "type": "..."}]}\n\n'
-        "Rules:\n"
-        '- "type" must be one of: assignment, quiz, exam, lab, project, homework\n'
-        '- "due_date" must be MM/DD format like "1/28" or "2/4"\n'
-        "- Include every graded item from every week. Do not skip any.\n"
-        "- Return ONLY valid JSON, no other text.\n\n"
-        f"{schedule_text}"
+        f"### Template:\n{template}\n\n"
+        f"### Text:\n{schedule_text}"
     )
 
     t_llm = time.perf_counter()
-
-    if _is_google_api(base_url):
-        # Use Google's native SDK with thinking disabled
-        try:
-            result = _call_google_llm(api_key, model, prompt, log)
-            t_llm_done = time.perf_counter()
-            log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
-                      t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
-            return pdf_file, total_pages, page_nums, result, None
-        except Exception as e:
-            t_llm_done = time.perf_counter()
-            log.error("Google GenAI call failed: %s", e)
-            log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
-                      t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
-            return pdf_file, total_pages, page_nums, None, f"Google GenAI error: {e}"
-
-    # OpenAI-compatible API path
-    messages = [{"role": "user", "content": prompt}]
-    base_kwargs = dict(model=model, messages=messages, temperature=0, top_p=0)
-
-    for response_format in [
-        {"type": "json_schema", "json_schema": {"name": "extraction_result", "schema": ExtractionResult.model_json_schema()}},
-        {"type": "json_object"},
-        None,
-    ]:
-        try:
-            kwargs = {**base_kwargs}
-            if response_format:
-                kwargs["response_format"] = response_format
-            response = client.chat.completions.create(**kwargs)
-            t_llm_done = time.perf_counter()
-            result = response.choices[0].message.content
-            log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
-                      t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
-            return pdf_file, total_pages, page_nums, result, None
-        except Exception as e:
-            log.debug("response_format %s failed: %s", response_format, e)
-            continue
-
-    t_llm_done = time.perf_counter()
-    log.error("All response_format attempts failed")
-    log.info("Timing: pdf_parse=%.3fs llm_attempts=%.3fs total=%.3fs",
-              t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
-    return pdf_file, total_pages, page_nums, None, "all response formats failed"
+    try:
+        result = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            response_model=List[GradedItem],
+            temperature=0,
+        )
+        t_llm_done = time.perf_counter()
+        log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
+                  t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
+        return pdf_file, total_pages, page_nums, result, None
+    except Exception as e:
+        t_llm_done = time.perf_counter()
+        log.error("LLM call failed: %s", e)
+        log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
+                  t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
+        return pdf_file, total_pages, page_nums, None, str(e)
 
 
 def main():
@@ -275,8 +138,8 @@ def main():
     if args.debug:
         setup_debug_logging(args.out_dir)
 
-    use_google = _is_google_api(args.base_url)
-    client = None if use_google else OpenAI(base_url=args.base_url, api_key=args.api_key)
+    openai_client = OpenAI(base_url=args.base_url, api_key=args.api_key)
+    client = instructor.from_openai(openai_client, mode=instructor.Mode.JSON)
 
     if args.pdf:
         pdf_files = [args.pdf]
@@ -296,7 +159,6 @@ def main():
     for pdf_file in pdf_files:
         pdf_file, total_pages, page_nums, result, error = process_one_pdf(
             pdf_file, client, args.model, args.debug, args.out_dir,
-            base_url=args.base_url, api_key=args.api_key,
         )
 
         print(f"\n{pdf_file}")
@@ -306,13 +168,11 @@ def main():
             print(f"  Error: {error}")
             continue
 
-        validated = parse_result(result, pdf_file)
-        if validated:
-            basename = os.path.splitext(os.path.basename(pdf_file))[0]
-            out_path = os.path.join(args.out_dir, f"{basename}.json")
-            with open(out_path, "w", encoding="utf-8") as f:
-                f.write(validated.model_dump_json(indent=2))
-            print(f"  -> {out_path} ({len(validated.items)} items)")
+        basename = os.path.splitext(os.path.basename(pdf_file))[0]
+        out_path = os.path.join(args.out_dir, f"{basename}.json")
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump([item.model_dump() for item in result], f, indent=2)
+        print(f"  -> {out_path} ({len(result)} items)")
 
     print("\nDone.")
 

@@ -7,7 +7,8 @@
       "WebFetch(domain:github.com)",
       "WebFetch(domain:ollama.com)",
       "WebFetch(domain:ai.google.dev)",
-      "Bash(uv sync:*)"
+      "Bash(uv sync:*)",
+      "Bash(ia search:*)"
     ]
   }
 }
