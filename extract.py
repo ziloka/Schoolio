@@ -5,10 +5,10 @@ import os
 import time
 from typing import List
 
-import instructor
 from dotenv import load_dotenv
 import fitz  # pymupdf
-from openai import OpenAI
+import ollama
+from pydantic import BaseModel
 
 load_dotenv()
 
@@ -18,6 +18,10 @@ from schedule_detection import (
 )
 
 DEFAULT_BASE_URL = "http://host.docker.internal:11434/v1"
+
+
+class _Schedule(BaseModel):
+    items: List[GradedItem]
 
 logger = logging.getLogger("syllabus_extract")
 
@@ -68,25 +72,32 @@ def process_one_pdf(pdf_file, client, model, debug, out_dir):
     t_pdf_done = time.perf_counter()
     log.info("Timing: pdf_parse=%.3fs", t_pdf_done - t_pdf)
 
-    # --- LLM call via instructor ---
-    template = json.dumps([{
-        "name": "",
-        "due_date": "",
-        "type": "",
-    }], indent=4)
+    # --- LLM call via ollama ---
+    # template = json.dumps([{
+    #     "name": "",
+    #     "due_date": "",
+    #     "type": "",
+    # }], indent=4)
     prompt = (
-        f"### Template:\n{template}\n\n"
+        "Extract every graded item from this course schedule.\n\n"
+        "Return a JSON object with an \"items\" array. Each item has exactly 3 fields:\n"
+        '  {"items": [{"name": "...", "due_date": "MM/DD", "type": "..."}]}\n\n'
+        "Rules:\n"
+        '- "type" must be one of: assignment, quiz, exam, lab, project, homework\n'
+        '- "due_date" must be MM/DD format like "1/28" or "2/4"\n'
+        "- Include every graded item from every week. Do not skip any.\n"
         f"### Text:\n{schedule_text}"
     )
 
     t_llm = time.perf_counter()
     try:
-        result = client.chat.completions.create(
+        response = client.chat(
             model=model,
             messages=[{"role": "user", "content": prompt}],
-            response_model=List[GradedItem],
-            temperature=0,
+            format=_Schedule.model_json_schema(),
+            options={"temperature": 0.3},
         )
+        result = _Schedule.model_validate_json(response.message.content).items
         t_llm_done = time.perf_counter()
         log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
                   t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
@@ -109,11 +120,7 @@ def main():
     )
     parser.add_argument(
         "--base-url", default=os.environ.get("LLM_BASE_URL", DEFAULT_BASE_URL),
-        help=f"OpenAI-compatible API base URL (default: $LLM_BASE_URL or {DEFAULT_BASE_URL})"
-    )
-    parser.add_argument(
-        "--api-key", default=os.environ.get("LLM_API_KEY", "ollama"),
-        help="API key (default: $LLM_API_KEY or ollama)"
+        help=f"Ollama host URL (default: $LLM_BASE_URL or {DEFAULT_BASE_URL})"
     )
     parser.add_argument(
         "--debug", action="store_true",
@@ -138,8 +145,7 @@ def main():
     if args.debug:
         setup_debug_logging(args.out_dir)
 
-    openai_client = OpenAI(base_url=args.base_url, api_key=args.api_key)
-    client = instructor.from_openai(openai_client, mode=instructor.Mode.JSON)
+    client = ollama.Client(host=args.base_url)
 
     if args.pdf:
         pdf_files = [args.pdf]
