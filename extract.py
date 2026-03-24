@@ -83,7 +83,7 @@ def process_one_pdf(pdf_file, client, model, debug, out_dir):
         "Return a JSON object with an \"items\" array. Each item has exactly 3 fields:\n"
         '  {"items": [{"name": "...", "due_date": "MM/DD", "type": "..."}]}\n\n'
         "Rules:\n"
-        '- "type" must be one of: assignment, quiz, exam, lab, project, homework\n'
+        '- "type" should be a short lowercase descriptor of the item type (e.g. assignment, quiz, exam, essay, paper, discussion)\n'
         '- "due_date" must be MM/DD format like "1/28" or "2/4"\n'
         "- Include every graded item from every week. Do not skip any.\n"
         f"### Text:\n{schedule_text}"

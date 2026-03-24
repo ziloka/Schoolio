@@ -34,7 +34,7 @@ SYSTEM_PROMPT = (
     "You extract graded items from course schedule text. "
     "Return a JSON array of objects, each with exactly 3 fields: "
     "name, due_date (MM/DD format), and type "
-    "(one of: assignment, quiz, exam, lab, project, homework). "
+    "(a short lowercase descriptor, e.g. assignment, quiz, exam, essay, paper, discussion). "
     "Include every graded item. Do not skip any."
 )
 

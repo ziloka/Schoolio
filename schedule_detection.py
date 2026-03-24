@@ -1,25 +1,15 @@
 import os
 import re
-from enum import Enum
 from typing import List
 
 import fitz
 from pydantic import BaseModel
 
 
-class GradedItemType(str, Enum):
-    assignment = "assignment"
-    quiz = "quiz"
-    exam = "exam"
-    lab = "lab"
-    project = "project"
-    homework = "homework"
-
-
 class GradedItem(BaseModel):
     name: str
     due_date: str  # MM/DD format
-    type: GradedItemType
+    type: str
 
 
 class ExtractionResult(BaseModel):
