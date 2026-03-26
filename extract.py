@@ -3,25 +3,19 @@ import json
 import logging
 import os
 import time
-from typing import List
 
 from dotenv import load_dotenv
 import fitz  # pymupdf
 import ollama
-from pydantic import BaseModel
 
 load_dotenv()
 
-from schedule_detection import (
+from schoolio.schedule_detection import (
     find_schedule_pages, extract_schedule_text, save_debug_pages,
-    GradedItem,
+    GradedItem, EXTRACT_TOOL,
 )
 
 DEFAULT_BASE_URL = "http://host.docker.internal:11434/v1"
-
-
-class _Schedule(BaseModel):
-    items: List[GradedItem]
 
 logger = logging.getLogger("syllabus_extract")
 
@@ -72,20 +66,11 @@ def process_one_pdf(pdf_file, client, model, debug, out_dir):
     t_pdf_done = time.perf_counter()
     log.info("Timing: pdf_parse=%.3fs", t_pdf_done - t_pdf)
 
-    # --- LLM call via ollama ---
-    # template = json.dumps([{
-    #     "name": "",
-    #     "due_date": "",
-    #     "type": "",
-    # }], indent=4)
+    # --- LLM call via ollama (function calling) ---
     prompt = (
-        "Extract every graded item from this course schedule.\n\n"
-        "Return a JSON object with an \"items\" array. Each item has exactly 3 fields:\n"
-        '  {"items": [{"name": "...", "due_date": "MM/DD", "type": "..."}]}\n\n'
-        "Rules:\n"
-        '- "type" should be a short lowercase descriptor of the item type (e.g. assignment, quiz, exam, essay, paper, discussion)\n'
-        '- "due_date" must be MM/DD format like "1/28" or "2/4"\n'
-        "- Include every graded item from every week. Do not skip any.\n"
+        "Extract every graded item from this course schedule using the extract_graded_items tool. "
+        "Include every graded item from every week — do not skip any. "
+        "Due dates must be in MM/DD format like \"1/28\" or \"2/4\".\n\n"
         f"### Text:\n{schedule_text}"
     )
 
@@ -94,10 +79,14 @@ def process_one_pdf(pdf_file, client, model, debug, out_dir):
         response = client.chat(
             model=model,
             messages=[{"role": "user", "content": prompt}],
-            format=_Schedule.model_json_schema(),
+            tools=[EXTRACT_TOOL],
             options={"temperature": 0.3},
         )
-        result = _Schedule.model_validate_json(response.message.content).items
+        tool_calls = response.message.tool_calls or []
+        if not tool_calls:
+            raise ValueError("Model did not call extract_graded_items")
+        args = tool_calls[0].function.arguments
+        result = [GradedItem(**item) for item in args.get("items", [])]
         t_llm_done = time.perf_counter()
         log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
                   t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)

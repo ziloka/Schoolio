@@ -2,14 +2,13 @@ import json
 from datetime import datetime
 from typing import Dict
 
-from config import GenerationConfig
+from schoolio.datagen.config import GenerationConfig
 
 
 SYSTEM_PROMPT = (
-    'You are a precise data extractor. Extract every graded item from the provided course schedule text '
-    'and return them as a JSON array. Each object must have exactly 3 fields: name (string), '
-    'due_date (MM/DD format like "1/28"), and type (a short lowercase descriptor, e.g. assignment, quiz, exam, essay, paper, discussion). '
-    'Do not skip any item. Do not add items that are not in the text.'
+    "You are a precise data extractor. "
+    "Extract every graded item from the provided course schedule text using the extract_graded_items tool. "
+    "Do not skip any item. Do not add items that are not in the text."
 )
 
 
@@ -81,7 +80,19 @@ def build_example(document: str, seed: Dict, config: GenerationConfig, index: in
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"### Schedule Text:\n{document}"},
-            {"role": "assistant", "content": json.dumps(items)},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "extract_graded_items",
+                            "arguments": {"items": items},
+                        },
+                    }
+                ],
+            },
         ],
         "source": "synthetic",
         "scenario": {

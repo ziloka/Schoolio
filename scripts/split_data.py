@@ -1,9 +1,9 @@
 """Split approved training data into train and test sets.
 
 Usage:
-    python finetuning/split_data.py                      # 80/20 split
-    python finetuning/split_data.py --test-ratio 0.15    # 85/15 split
-    python finetuning/split_data.py --seed 99
+    python scripts/split_data.py                      # 80/20 split
+    python scripts/split_data.py --test-ratio 0.15    # 85/15 split
+    python scripts/split_data.py --seed 99
 """
 
 import argparse

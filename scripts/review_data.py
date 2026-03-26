@@ -5,24 +5,21 @@ reviews the rest using your decisions as few-shot examples.
 
 Usage:
     # Fully manual review
-    python finetuning/review_data.py --manual
+    python scripts/review_data.py --manual
 
     # Review 5 examples, AI reviews the rest (default)
-    python finetuning/review_data.py
+    python scripts/review_data.py
 
     # Adjust seed size
-    python finetuning/review_data.py --seed 3
+    python scripts/review_data.py --seed 3
 
     # Point at a specific file
-    python finetuning/review_data.py --file finetuning/synthetic_data.jsonl
+    python scripts/review_data.py --file scripts/synthetic_data.jsonl
 """
 
 import argparse
 import json
 import os
-import sys
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from dotenv import load_dotenv
 
@@ -233,7 +230,7 @@ def main():
     use_ai = not args.manual and len(examples) > args.seed
     if use_ai:
         if not args.model:
-            print("Error: --model is required for AI review (or set LLM_MODEL in finetuning/.env)")
+            print("Error: --model is required for AI review (or set LLM_MODEL in scripts/.env)")
             print("Use --manual to skip AI review.")
             sys.exit(1)
         from openai import OpenAI

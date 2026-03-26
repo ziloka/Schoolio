@@ -4,42 +4,34 @@ Loads test examples from JSONL, runs inference via Ollama, and computes
 field-level metrics (precision, recall, F1, name similarity).
 
 Usage:
-    # Reads LLM_MODEL and LLM_BASE_URL from finetuning/.env (or root .env) automatically
-    python finetuning/evaluate.py
+    # Reads LLM_MODEL and LLM_BASE_URL from scripts/.env (or root .env) automatically
+    python scripts/evaluate.py
 
     # Override model via CLI
-    python finetuning/evaluate.py --model syllabus-extractor
-    python finetuning/evaluate.py --model granite4:350m --verbose
+    python scripts/evaluate.py --model syllabus-extractor
+    python scripts/evaluate.py --model granite4:350m --verbose
 
     # Point at a custom test file
-    python finetuning/evaluate.py --file finetuning/test_data.jsonl
+    python scripts/evaluate.py --file scripts/test_data.jsonl
 
 Create a test file by running:
-    python finetuning/split_data.py
+    python scripts/split_data.py
 """
 
 import argparse
 import json
 import os
-import sys
+import sys  # kept for sys.exit
 from difflib import SequenceMatcher
-from typing import List
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from dotenv import load_dotenv
 import ollama
-from pydantic import BaseModel
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-load_dotenv(os.path.join(_HERE, ".env"))           # finetuning/.env
+load_dotenv(os.path.join(_HERE, ".env"))           # scripts/.env
 load_dotenv(os.path.join(_HERE, "..", ".env"))     # root .env (fallback)
 
-from schedule_detection import GradedItem
-
-
-class _Schedule(BaseModel):
-    items: List[GradedItem]
+from schoolio.schedule_detection import EXTRACT_TOOL
 
 
 # ---------------------------------------------------------------------------
@@ -131,18 +123,32 @@ def run_inference(client, model: str, user_content: str):
         response = client.chat(
             model=model,
             messages=[{"role": "user", "content": user_content}],
-            format=_Schedule.model_json_schema(),
+            tools=[EXTRACT_TOOL],
             options={"temperature": 0},
         )
-        items = _Schedule.model_validate_json(response.message.content).items
-        return [item.model_dump() for item in items], None
+        tool_calls = response.message.tool_calls or []
+        if not tool_calls:
+            return [], "Model did not call extract_graded_items"
+        args = tool_calls[0].function.arguments
+        return args.get("items", []), None
     except Exception as e:
         return [], str(e)
 
 
-def parse_gt(assistant_content: str):
-    """Parse ground truth JSON into a list of item dicts."""
-    raw = json.loads(assistant_content)
+def parse_gt(gt_msg: dict):
+    """Parse ground truth from an assistant message dict.
+
+    Handles both formats:
+    - New (tool call): {"role": "assistant", "tool_calls": [{"function": {"name": ..., "arguments": {"items": [...]}}}]}
+    - Old (JSON content): {"role": "assistant", "content": "{\"items\": [...]}"}
+    """
+    if gt_msg.get("tool_calls"):
+        args = gt_msg["tool_calls"][0]["function"]["arguments"]
+        if isinstance(args, str):
+            args = json.loads(args)
+        return args.get("items", [])
+    content = gt_msg.get("content", "")
+    raw = json.loads(content)
     if isinstance(raw, list):
         return raw
     if isinstance(raw, dict) and "items" in raw:
@@ -167,7 +173,7 @@ def main():
     parser.add_argument(
         "--file",
         default=os.path.join(os.path.dirname(__file__), "test_data.jsonl"),
-        help="Test JSONL file (default: finetuning/test_data.jsonl)"
+        help="Test JSONL file (default: scripts/test_data.jsonl)"
     )
     parser.add_argument(
         "--verbose", "-v", action="store_true",
@@ -181,7 +187,7 @@ def main():
 
     if not os.path.exists(args.file):
         print(f"Test file not found: {args.file}")
-        print("Create one with: python finetuning/split_data.py")
+        print("Create one with: python scripts/split_data.py")
         sys.exit(1)
 
     with open(args.file, "r", encoding="utf-8") as f:
@@ -197,12 +203,12 @@ def main():
     for i, ex in enumerate(examples):
         source = ex.get("source_pdf", f"ex_{i+1}")
         user_content = ex["messages"][0]["content"]
-        gt_content = ex["messages"][1]["content"]
+        gt_msg = ex["messages"][1]
 
         try:
-            gt_items = parse_gt(gt_content)
-        except (json.JSONDecodeError, KeyError):
-            print(f"  [{source}] Bad ground truth JSON, skipping")
+            gt_items = parse_gt(gt_msg)
+        except (json.JSONDecodeError, KeyError, IndexError):
+            print(f"  [{source}] Bad ground truth, skipping")
             continue
 
         pred_items, error = run_inference(client, args.model, user_content)

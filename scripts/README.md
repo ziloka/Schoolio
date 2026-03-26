@@ -10,8 +10,7 @@ Most steps run fine on your normal machine. Only fine-tuning and export require 
 
 | Step | Script | GPU required | Where to run |
 |---|---|---|---|
-| 1a | `generate_training_data.py` | No | Your machine |
-| 1b | `generate_synthetic_data.py` | No | Your machine |
+| 1 | `generate_synthetic_data.py` | No | Your machine |
 | 2 | `review_data.py` | No | Your machine |
 | 3 | `split_data.py` | No | Your machine |
 | 4 | `finetune.py` | **Yes** | See GPU options below |
@@ -58,7 +57,7 @@ from google.colab import files
 uploaded = files.upload()  # opens a file picker, select synthetic_data_approved.jsonl
 
 # Cell 3 — run fine-tuning
-!python finetune.py --data synthetic_data_approved.jsonl
+!python scripts/finetune.py --data scripts/synthetic_data_approved.jsonl
 
 # Cell 4 — save to Google Drive before the session ends
 from google.colab import drive
@@ -76,7 +75,7 @@ If you have an NVIDIA GPU with 6 GB or more VRAM, you can run fine-tuning locall
 ```bash
 # In WSL2
 pip install unsloth trl transformers datasets mamba_ssm causal_conv1d
-python finetuning/finetune.py --data finetuning/synthetic_data_approved.jsonl
+python scripts/finetune.py --data scripts/synthetic_data_approved.jsonl
 ```
 
 Make sure you have the [NVIDIA CUDA drivers for WSL](https://developer.nvidia.com/cuda/wsl) installed. The T4 uses fp16; Ampere+ (RTX 3000 series and newer) uses bf16 — the script detects this automatically.
@@ -90,24 +89,24 @@ Rent a GPU server by the hour — you SSH in like a normal Linux machine. A chea
 3. Copy your files and run:
 
 ```bash
-scp finetuning/synthetic_data_approved.jsonl user@<server-ip>:~/ -p <port>
+scp scripts/synthetic_data_approved.jsonl user@<server-ip>:~/ -p <port>
 ssh user@<server-ip> -p <port>
 
 pip install unsloth trl transformers datasets mamba_ssm causal_conv1d
-python finetuning/finetune.py --data synthetic_data_approved.jsonl
+python scripts/finetune.py --data synthetic_data_approved.jsonl
 ```
 
 4. Copy the checkpoint back, then destroy the instance:
 
 ```bash
-scp -r user@<server-ip>:~/output/ ./finetuning/output/
+scp -r user@<server-ip>:~/output/ ./scripts/output/
 ```
 
 ---
 
 ## Setup
 
-Configure `finetuning/.env` with your teacher model API credentials (used for data generation and review — not needed for fine-tuning):
+Configure `scripts/.env` with your teacher model API credentials (used for data generation and review — not needed for fine-tuning):
 
 ```env
 LLM_BASE_URL=https://api.groq.com/openai/v1
@@ -119,47 +118,31 @@ Works with Groq, OpenAI, OpenRouter, or a local Ollama instance. Groq has a gene
 
 ---
 
-## Step 1a — Generate Training Data from PDFs (optional)
-
-If you have real syllabus PDFs, put them in `input_pdfs/` and run:
-
-```bash
-python finetuning/generate_training_data.py
-python finetuning/generate_training_data.py --test-split 0.2  # also write a test set
-```
-
-Output: `finetuning/training_data.jsonl`
-
-## Step 1b — Generate Synthetic Training Data (recommended)
+## Step 1 — Generate Synthetic Training Data
 
 No PDFs needed. A teacher model generates diverse synthetic schedule text and ground-truth labels simultaneously. A decision tree varies course type, format, date style, item density, and deliberate quirks/noise. API calls are parallelized.
 
 ```bash
-python finetuning/generate_synthetic_data.py --n 200
-python finetuning/generate_synthetic_data.py --n 200 --workers 8  # more parallelism
-python finetuning/generate_synthetic_data.py --n 50 --append      # add to existing file
+python scripts/generate_synthetic_data.py -n 200
+python scripts/generate_synthetic_data.py -n 200 --workers 8  # more parallelism
+python scripts/generate_synthetic_data.py -n 5 --test         # dry run, prints to stdout
 ```
 
-Output: `finetuning/synthetic_data.jsonl`
-
-You can combine both sources:
-
-```bash
-cat finetuning/synthetic_data.jsonl finetuning/training_data.jsonl > finetuning/all_data.jsonl
-```
+Output: `scripts/synthetic_data.jsonl`
 
 ## Step 2 — Review the Data
+
 
 Review a small seed set manually, then let the AI review the rest using your decisions as examples. The reviewer cross-references each extracted item against the original schedule text to check factual accuracy.
 
 ```bash
-python finetuning/review_data.py --file finetuning/synthetic_data.jsonl
+python scripts/review_data.py --file scripts/synthetic_data.jsonl
 
 # Review everything manually
-python finetuning/review_data.py --manual
+python scripts/review_data.py --manual
 
 # Adjust how many you review before the AI takes over (default: 5)
-python finetuning/review_data.py --seed 3
+python scripts/review_data.py --seed 3
 ```
 
 When flagging a seed example, give a specific reason — this is what the AI uses to calibrate the rest:
@@ -169,15 +152,15 @@ flag:  "Quiz 3 on 2/14 appears in the text but is missing from items"  ← usefu
 flag:  "has issues"                                                      ← not useful
 ```
 
-Output: `finetuning/synthetic_data_approved.jsonl`
+Output: `scripts/synthetic_data_approved.jsonl`
 
 ## Step 3 — Split into Train / Test
 
 ```bash
-python finetuning/split_data.py --file finetuning/synthetic_data_approved.jsonl
+python scripts/split_data.py --file scripts/synthetic_data_approved.jsonl
 ```
 
-Output: `finetuning/train_data.jsonl` and `finetuning/test_data.jsonl`
+Output: `scripts/train_data.jsonl` and `scripts/test_data.jsonl`
 
 ## Step 4 — Fine-tune (GPU required)
 
@@ -187,23 +170,23 @@ Run this on Colab, a rented GPU, or WSL with a local GPU. Install the Mamba kern
 pip install mamba_ssm causal_conv1d   # required for efficient Mamba training
 
 # Default: Granite 4.0 350M (Unsloth pre-quantized), auto train/eval split
-python finetuning/finetune.py --data synthetic_data_approved.jsonl
+python scripts/finetune.py --data scripts/synthetic_data_approved.jsonl
 
 # With pre-split eval set
-python finetuning/finetune.py \
-    --data finetuning/train_data.jsonl \
-    --eval-data finetuning/test_data.jsonl
+python scripts/finetune.py \
+    --data scripts/train_data.jsonl \
+    --eval-data scripts/test_data.jsonl
 
 # Train on responses only (more efficient, correct tokens for Granite 4.0)
-python finetuning/finetune.py \
-    --data finetuning/train_data.jsonl \
+python scripts/finetune.py \
+    --data scripts/train_data.jsonl \
     --train-on-responses-only
 
 # Adjust hyperparameters
-python finetuning/finetune.py --epochs 5 --lr 1e-4 --batch-size 1 --lora-r 32
+python scripts/finetune.py --epochs 5 --lr 1e-4 --batch-size 1 --lora-r 32
 ```
 
-Output: fine-tuned LoRA adapter in `finetuning/output/`
+Output: fine-tuned LoRA adapter in `scripts/output/`
 
 ## Step 5 — Export to Ollama
 
@@ -211,20 +194,20 @@ Merges the LoRA adapter, converts to GGUF, and registers with Ollama. Auto-detec
 
 ```bash
 # Auto: uses Docker if available, Unsloth otherwise
-python finetuning/export_to_ollama.py
+python scripts/export_to_ollama.py
 
 # Force Unsloth backend (e.g. on Colab where Docker isn't available)
-python finetuning/export_to_ollama.py --backend unsloth
+python scripts/export_to_ollama.py --backend unsloth
 
 # Custom name
-python finetuning/export_to_ollama.py --name syllabus-extractor
+python scripts/export_to_ollama.py --name syllabus-extractor
 ```
 
 **If running on Colab or a remote server** (no Ollama installed there): the script will print instructions and a Modelfile. Copy the `.gguf` file to your local machine and run:
 
 ```bash
 # Update the FROM path in Modelfile to the local .gguf location, then:
-ollama create syllabus-extractor -f finetuning/output/Modelfile
+ollama create syllabus-extractor -f scripts/output/Modelfile
 ```
 
 ## Step 6 — Evaluate
@@ -233,13 +216,13 @@ Compare the fine-tuned model against the baseline on your local machine:
 
 ```bash
 # Baseline (untuned)
-python finetuning/evaluate.py --model granite4:350m
+python scripts/evaluate.py --model granite4:350m
 
 # Fine-tuned
-python finetuning/evaluate.py --model syllabus-extractor
+python scripts/evaluate.py --model syllabus-extractor
 
 # Per-example detail
-python finetuning/evaluate.py --model syllabus-extractor --verbose
+python scripts/evaluate.py --model syllabus-extractor --verbose
 ```
 
 Reports precision, recall, F1, and name similarity against your test set.

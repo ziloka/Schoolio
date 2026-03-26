@@ -5,14 +5,14 @@ Defaults to Granite 4.0 350M using Unsloth's pre-quantized version.
 
 Usage:
     # Default: Granite 4.0 350M (Unsloth pre-quantized)
-    python finetuning/finetune.py
+    python scripts/finetune.py
 
     # Other models
-    python finetuning/finetune.py --base-model unsloth/granite-3.1-1b-a400m-instruct
-    python finetuning/finetune.py --base-model unsloth/Llama-3.2-1B-Instruct
+    python scripts/finetune.py --base-model unsloth/granite-3.1-1b-a400m-instruct
+    python scripts/finetune.py --base-model unsloth/Llama-3.2-1B-Instruct
 
     # With pre-split train/eval data
-    python finetuning/finetune.py --data finetuning/train_data.jsonl --eval-data finetuning/test_data.jsonl
+    python scripts/finetune.py --data scripts/train_data.jsonl --eval-data scripts/test_data.jsonl
 
 Requirements (install separately, Linux/WSL only):
     pip install unsloth trl transformers datasets
@@ -22,6 +22,8 @@ import argparse
 import json
 import os
 import random
+
+from schoolio.schedule_detection import EXTRACT_TOOL
 
 
 def load_jsonl(path):
@@ -156,12 +158,14 @@ def main():
     # Unsloth requires a formatting_func that converts messages → a single string.
     # Unsloth probes with a single example (messages = flat list of dicts) before
     # switching to batched calls (messages = list of lists), so handle both.
+    # tools=[EXTRACT_TOOL] injects the function schema into the prompt so the model
+    # learns to call it rather than emit raw JSON.
     def formatting_func(examples):
         msgs = examples["messages"]
         if isinstance(msgs[0], dict):
-            return [tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=False)]
+            return [tokenizer.apply_chat_template(msgs, tools=[EXTRACT_TOOL], tokenize=False, add_generation_prompt=False)]
         return [
-            tokenizer.apply_chat_template(m, tokenize=False, add_generation_prompt=False)
+            tokenizer.apply_chat_template(m, tools=[EXTRACT_TOOL], tokenize=False, add_generation_prompt=False)
             for m in msgs
         ]
 

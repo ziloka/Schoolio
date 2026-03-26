@@ -164,6 +164,34 @@ def extract_schedule_text(doc, schedule_pages):
     return "\n\n".join(texts)
 
 
+EXTRACT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "extract_graded_items",
+        "description": "Extract all graded items from the course schedule text.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "description": "Every graded item found in the schedule",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "description": "Name of the graded item"},
+                            "due_date": {"type": "string", "description": "Due date in MM/DD format, e.g. '1/28' or '2/4'"},
+                            "type": {"type": "string", "description": "Item type: assignment, quiz, exam, lab, project, homework, essay, paper, or discussion"},
+                        },
+                        "required": ["name", "due_date", "type"],
+                    },
+                },
+            },
+            "required": ["items"],
+        },
+    },
+}
+
+
 def save_debug_pages(doc, schedule_pages, pdf_path, output_dir="debug_output", dpi=150):
     """Render annotated debug images for schedule pages only.
 

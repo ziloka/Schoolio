@@ -12,13 +12,13 @@ Goal: fine-tune Granite 4.0 Nano to match or exceed the teacher model on extract
 
 - [x] Schedule detection (`schedule_detection.py`)
 - [x] Text extraction pipeline (`extract.py`)
-- [x] Training data generation from PDFs (`finetuning/generate_training_data.py`)
-- [x] Synthetic data generation via decision tree, parallelized (`finetuning/generate_synthetic_data.py`)
-- [x] Manual data review tool (`finetuning/review_data.py`)
-- [x] Train/test split utility (`finetuning/split_data.py`)
-- [x] QLoRA fine-tuning via Unsloth (`finetuning/finetune.py`) — default: Granite 4.0 Nano
-- [x] Evaluation script with precision/recall/F1/name-similarity (`finetuning/evaluate.py`)
-- [x] Export fine-tuned model to GGUF for Ollama (`finetuning/export_to_ollama.py`)
+- [x] Training data generation from PDFs (`scripts/generate_training_data.py`)
+- [x] Synthetic data generation via decision tree, parallelized (`scripts/generate_synthetic_data.py`)
+- [x] Manual data review tool (`scripts/review_data.py`)
+- [x] Train/test split utility (`scripts/split_data.py`)
+- [x] QLoRA fine-tuning via Unsloth (`scripts/finetune.py`) — default: Granite 4.0 Nano
+- [x] Evaluation script with precision/recall/F1/name-similarity (`scripts/evaluate.py`)
+- [x] Export fine-tuned model to GGUF for Ollama (`scripts/export_to_ollama.py`)
 - [ ] Collect and label enough PDFs to train on (target: 50–100 syllabi)
 - [ ] Run baseline evaluation on `granite4:350m` before fine-tuning
 - [ ] Run fine-tuned model evaluation and compare to baseline

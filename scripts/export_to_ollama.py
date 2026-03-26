@@ -13,13 +13,13 @@ Two conversion backends are supported:
 
 Usage:
     # Local machine — auto-detects Docker
-    python finetuning/export_to_ollama.py
+    python scripts/export_to_ollama.py
 
     # Force Unsloth backend (e.g. on Colab)
-    python finetuning/export_to_ollama.py --backend unsloth
+    python scripts/export_to_ollama.py --backend unsloth
 
     # Custom model dir and Ollama name
-    python finetuning/export_to_ollama.py --model-dir finetuning/output --name syllabus-extractor
+    python scripts/export_to_ollama.py --model-dir scripts/output --name syllabus-extractor
 """
 
 import argparse
@@ -129,7 +129,7 @@ def main():
     parser.add_argument(
         "--model-dir",
         default=os.path.join(os.path.dirname(__file__), "output"),
-        help="Directory containing the fine-tuned LoRA adapter (default: finetuning/output)"
+        help="Directory containing the fine-tuned LoRA adapter (default: scripts/output)"
     )
     parser.add_argument(
         "--name", default="syllabus-extractor",
