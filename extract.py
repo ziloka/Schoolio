@@ -18,6 +18,7 @@ from schoolio.schedule_detection import (
     find_schedule_pages,
     save_debug_pages,
 )
+from schoolio.sync.parser import _read_file_text as read_file_text
 
 load_dotenv()
 
@@ -31,64 +32,72 @@ def setup_debug_logging(out_dir: str) -> None:
     handler.setLevel(logging.DEBUG)
     handler.setFormatter(
         logging.Formatter(
-            "%(asctime)s %(levelname)s [%(pdf)s] %(message)s",
-            defaults={"pdf": "global"},
+            "%(asctime)s %(levelname)s [%(file)s] %(message)s",
+            defaults={"file": "global"},
         )
     )
     logger.addHandler(handler)
     logger.setLevel(logging.DEBUG)
 
 
-def pdf_logger(pdf_file: str) -> logging.LoggerAdapter:
-    basename = os.path.splitext(os.path.basename(pdf_file))[0]
-    return logging.LoggerAdapter(logger, {"pdf": basename})
+def file_logger(file_path: str) -> logging.LoggerAdapter:
+    basename = os.path.splitext(os.path.basename(file_path))[0]
+    return logging.LoggerAdapter(logger, {"file": basename})
 
 
-def process_one_pdf(
+def _get_pdf_metadata(
     pdf_file: str,
-    client: OpenAI,
-    model: str,
     debug: bool,
     out_dir: str,
-) -> tuple[str, int, list[int], list[GradedItem] | None, str | None]:
-    log = pdf_logger(pdf_file)
-    t_start = time.perf_counter()
-    log.info("Processing")
-
-    # --- PDF parsing ---
-    t_pdf = time.perf_counter()
+) -> tuple[int, list[int], str]:
     doc = fitz.open(pdf_file)
-
     schedule_pages = find_schedule_pages(doc)
     page_nums = [p["page_no"] + 1 for p in schedule_pages]
     total_pages = len(doc)
-    log.info("Schedule pages: %s", page_nums)
-    for p in schedule_pages:
-        log.debug("  page %d: %s", p["page_no"] + 1, p)
 
     if debug:
         save_debug_pages(doc, schedule_pages, pdf_file, output_dir=out_dir)
 
     if schedule_pages:
-        schedule_text = extract_schedule_text(doc, schedule_pages)
-        log.info("Found schedule pages — extracting from those")
+        text = extract_schedule_text(doc, schedule_pages)
     else:
-        log.info("No schedule pages found — using full document text")
-        full_text = ""
+        text = ""
         for page in doc:
-            full_text += page.get_text() + "\n"
-        schedule_text = full_text.strip()
+            text += page.get_text() + "\n"
 
     doc.close()
-    t_pdf_done = time.perf_counter()
-    log.info("Timing: pdf_parse=%.3fs", t_pdf_done - t_pdf)
+    return total_pages, page_nums, text.strip()
 
-    if not schedule_text:
-        log.warning("No text extracted from PDF")
-        return pdf_file, total_pages, page_nums, None, "no text found"
 
-    # --- LLM call via OpenAI (function calling) ---
-    filename = os.path.basename(pdf_file)
+def process_one_file(
+    file_path: str,
+    client: OpenAI,
+    model: str,
+    debug: bool,
+    out_dir: str,
+) -> tuple[str, int, list[int], list[GradedItem] | None, str | None]:
+    log = file_logger(file_path)
+    t_start = time.perf_counter()
+    log.info("Processing")
+
+    t_parse = time.perf_counter()
+    ext = os.path.splitext(file_path)[1].lower()
+
+    if ext == ".pdf":
+        total_pages, page_nums, file_text = _get_pdf_metadata(file_path, debug, out_dir)
+    else:
+        total_pages, page_nums = 0, []
+        file_text = read_file_text(file_path)
+        log.info("Schedule pages: N/A (non-PDF)")
+
+    t_parse_done = time.perf_counter()
+    log.info("Timing: parse=%.3fs", t_parse_done - t_parse)
+
+    if not file_text:
+        log.warning("No text extracted from file")
+        return file_path, total_pages, page_nums, None, "no text found"
+
+    filename = os.path.basename(file_path)
     prompt = (
         f'You are analyzing a course syllabus/schedule from the file "{filename}".\n\n'
         "Extract EVERY graded item from this document using the extract_graded_items tool.\n\n"
@@ -107,7 +116,7 @@ def process_one_pdf(
         "- If an item has no specific due date but a week or month, use the 15th of that month.\n"
         '- Due dates must be in MM/DD format like "1/28" or "2/4". Use \'TBD\' if unknown.\n'
         "- Set the course_code to the course number found in the syllabus header (e.g. 'CMSC331', 'MATH141').\n\n"
-        f"### Text:\n{schedule_text}"
+        f"### Text:\n{file_text}"
     )
 
     t_llm = time.perf_counter()
@@ -115,13 +124,13 @@ def process_one_pdf(
         response = client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
-            tools=[EXTRACT_TOOL],  # type: ignore[list-item]
+            tools=[EXTRACT_TOOL],
             temperature=0.3,
         )
         choice = response.choices[0]
         if not choice.message.tool_calls:
             raise ValueError("Model did not call extract_graded_items")
-        args = choice.message.tool_calls[0].function.arguments  # type: ignore[union-attr]
+        args = choice.message.tool_calls[0].function.arguments
         parsed = json.loads(args)
         course_code = parsed.get("course_code", "")
         result = []
@@ -131,26 +140,38 @@ def process_one_pdf(
             result.append(GradedItem(**item))
         t_llm_done = time.perf_counter()
         log.info(
-            "Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
-            t_pdf_done - t_pdf,
+            "Timing: parse=%.3fs llm_call=%.3fs total=%.3fs",
+            t_parse_done - t_parse,
             t_llm_done - t_llm,
             t_llm_done - t_start,
         )
-        return pdf_file, total_pages, page_nums, result, None
+        return file_path, total_pages, page_nums, result, None
     except Exception as e:
         t_llm_done = time.perf_counter()
         log.error("LLM call failed: %s", e)
         log.info(
-            "Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
-            t_pdf_done - t_pdf,
+            "Timing: parse=%.3fs llm_call=%.3fs total=%.3fs",
+            t_parse_done - t_parse,
             t_llm_done - t_llm,
             t_llm_done - t_start,
         )
-        return pdf_file, total_pages, page_nums, None, str(e)
+        return file_path, total_pages, page_nums, None, str(e)
+
+
+def _find_files(input_dir: str) -> list[str]:
+    supported_extensions = (".pdf", ".xlsx", ".xls", ".docx", ".txt", ".csv")
+    files = []
+    for f in os.listdir(input_dir):
+        if any(f.lower().endswith(ext) for ext in supported_extensions):
+            files.append(os.path.join(input_dir, f))
+    files.sort()
+    return files
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Extract graded items from course schedule PDFs.")
+    parser = argparse.ArgumentParser(
+        description="Extract graded items from course syllabus/schedule files (PDF, XLSX, DOCX, TXT, CSV)."
+    )
     parser.add_argument(
         "--model",
         default=os.environ.get("LLM_MODEL", "google/gemini-2.5-flash"),
@@ -172,7 +193,7 @@ def main() -> None:
         "--out-dir", default="./out", help="Output directory for JSON results, debug images, and logs (default: ./out)"
     )
     parser.add_argument(
-        "pdf", nargs="?", default=None, help="Path to a single PDF (default: process all PDFs in input_pdfs/)"
+        "file", nargs="?", default=None, help="Path to a single file (default: process all files in input_pdfs/)"
     )
     args = parser.parse_args()
 
@@ -187,28 +208,31 @@ def main() -> None:
 
     client = OpenAI(base_url=args.base_url, api_key=args.api_key)
 
-    if args.pdf:
-        pdf_files = [args.pdf]
+    if args.file:
+        file_paths = [args.file]
     else:
         input_dir = "./input_pdfs"
-        pdf_files = [os.path.join(input_dir, f) for f in os.listdir(input_dir) if f.lower().endswith(".pdf")]
-        if not pdf_files:
-            print(f"No PDFs found in {input_dir}")
+        file_paths = _find_files(input_dir)
+        if not file_paths:
+            print(f"No supported files found in {input_dir}")
             return
 
-    print(f"Processing {len(pdf_files)} PDFs...")
+    print(f"Processing {len(file_paths)} file(s)...")
 
-    for pdf_file in pdf_files:
-        pdf_file, total_pages, page_nums, result, error = process_one_pdf(
-            pdf_file,
+    for file_path in file_paths:
+        file_path, total_pages, page_nums, result, error = process_one_file(
+            file_path,
             client,
             args.model,
             args.debug,
             args.out_dir,
         )
 
-        print(f"\n{pdf_file}")
-        print(f"  {total_pages} pages total, schedule pages: {page_nums}")
+        print(f"\n{file_path}")
+        if total_pages > 0:
+            print(f"  {total_pages} pages total, schedule pages: {page_nums}")
+        else:
+            print(f"  (non-PDF file)")
 
         if error:
             print(f"  Error: {error}")
@@ -216,7 +240,7 @@ def main() -> None:
 
         assert result is not None
 
-        basename = os.path.splitext(os.path.basename(pdf_file))[0]
+        basename = os.path.splitext(os.path.basename(file_path))[0]
         out_path = os.path.join(args.out_dir, f"{basename}.json")
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump([item.model_dump() for item in result], f, indent=2)

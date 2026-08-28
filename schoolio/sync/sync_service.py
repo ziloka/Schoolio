@@ -12,13 +12,38 @@ from schoolio.sync.parser import classify_item_type
 
 logger = logging.getLogger("schoolio.sync.sync_service")
 
+CALENDAR_NAME = "Schoolio"
+CALENDAR_DESCRIPTION = "Automated by Schoolio — safe to delete this entire calendar"
+
 
 class SyncService:
     def __init__(self, calendar_service: Resource, tasks_service: Resource, config: SyncConfig) -> None:
         self.calendar = calendar_service
         self.tasks = tasks_service
         self.config = config
-        self.calendar_id = config.google_calendar_id
+        self.calendar_id = self._find_or_create_calendar()
+
+    def _find_or_create_calendar(self) -> str:
+        try:
+            page_token = None
+            while True:
+                result = self.calendar.calendarList().list(pageToken=page_token).execute()
+                for cal in result.get("items", []):
+                    if cal["summary"] == CALENDAR_NAME:
+                        logger.info("Using existing Schoolio calendar: %s", cal["id"])
+                        return cal["id"]
+                page_token = result.get("nextPageToken")
+                if not page_token:
+                    break
+            new_cal = self.calendar.calendars().insert(
+                body={"summary": CALENDAR_NAME, "description": CALENDAR_DESCRIPTION}
+            ).execute()
+            logger.info("Created Schoolio calendar: %s", new_cal["id"])
+            return new_cal["id"]
+        except HttpError as e:
+            logger.warning("Failed to find/create Schoolio calendar, falling back to primary: %s", e)
+            return self.config.google_calendar_id
+            return self.config.google_calendar_id
 
     def sync_items(self, items: list[GradedItem], semester_label: str = "Current Semester") -> dict[str, int]:
         calendar_events = []

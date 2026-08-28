@@ -33,12 +33,12 @@ def main() -> None:
     parser.add_argument(
         "--skip-scrape",
         action="store_true",
-        help="Skip Blackboard scraping; use existing PDFs in download dir",
+        help="Skip Blackboard scraping; use existing files in download dir",
     )
     parser.add_argument(
         "--skip-parse",
         action="store_true",
-        help="Skip PDF parsing; use existing items.json",
+        help="Skip file parsing; use existing items.json",
     )
     parser.add_argument(
         "--verbose",
@@ -56,6 +56,11 @@ def main() -> None:
         action="store_true",
         help="Skip Google Calendar/Tasks sync; only scrape and/or parse",
     )
+    parser.add_argument(
+        "--aggressive",
+        action="store_true",
+        help="Run a second LLM pass to catch missed items (slower, may find more items)",
+    )
     args = parser.parse_args()
 
     _setup_logging(args.verbose)
@@ -70,21 +75,24 @@ def main() -> None:
 
     if not args.skip_scrape:
         print("\n[1/3] Scraping Blackboard syllabus PDFs...")
-        pdf_paths = scrape_blackboard(config)
-        if not pdf_paths:
+        file_paths = scrape_blackboard(config)
+        if not file_paths:
             print("  No PDFs downloaded. Aborting.")
             sys.exit(1)
-        print(f"  Downloaded {len(pdf_paths)} PDF(s) to {config.download_dir}/")
+        print(f"  Downloaded {len(file_paths)} file(s) to {config.download_dir}/")
     else:
         import glob
         import os
 
-        pdf_paths = glob.glob(os.path.join(config.download_dir, "*.pdf"))
-        print(f"\n[1/3] Skipping scrape, using {len(pdf_paths)} existing PDF(s)")
+        supported_extensions = ("*.pdf", "*.xlsx", "*.xls", "*.docx", "*.txt", "*.csv")
+        file_paths = []
+        for ext in supported_extensions:
+            file_paths.extend(glob.glob(os.path.join(config.download_dir, ext)))
+        print(f"\n[1/3] Skipping scrape, using {len(file_paths)} existing file(s) in {config.download_dir}/")
 
     if not args.skip_parse:
-        print("\n[2/3] Parsing syllabus PDFs...")
-        items: list[GradedItem] = parse_syllabi(pdf_paths, config)
+        print(f"\n[2/3] Parsing {len(file_paths)} file(s)...")
+        items: list[GradedItem] = parse_syllabi(file_paths, config, aggressive=args.aggressive)
         if not items:
             print("  No graded items extracted. Aborting.")
             sys.exit(1)

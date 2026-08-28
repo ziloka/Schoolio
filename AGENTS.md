@@ -6,8 +6,8 @@ Guidance for AI agents in this repo. `CLAUDE.md` has a longer walkthrough; `scri
 
 Three independent pipelines sharing a small library. **Only the sync pipeline with `--skip-scrape` is fully tested and expected to work.** The other features are proofs-of-concept that may need debugging.
 
-- **Online Sync** (`schoolio/sync/`) — **WORKING.** Drop PDFs into `synced_syllabi/`, run `uv run python -m schoolio.sync.main --skip-scrape`. Parses PDFs via OpenAI-compatible API, then pushes fixed events to Google Calendar and due dates to Google Tasks. The `--skip-scrape` path is the only well-tested flow.
-- **Extraction** — `extract.py` + `schoolio/schedule_detection.py`: detects schedule pages in syllabus PDFs, an LLM extracts `{name, due_date, type, course_code}` items via function calling, results go to `out/*.json`. Works but less battle-tested than the sync parser.
+- **Online Sync** (`schoolio/sync/`) — **WORKING.** Drop PDFs, XLSX, DOCX, TXT, or CSV files into `synced_syllabi/`, run `uv run python -m schoolio.sync.main --skip-scrape`. Files are **grouped by course code** (inferred from filename or first 500 chars of content). All files in a group are concatenated and sent to the LLM in one call, so syllabus PDFs + weekly programs + xlsx schedules are cross-referenced together. Parses via OpenAI-compatible API, then pushes fixed events to Google Calendar and due dates to Google Tasks. The `--skip-scrape` path is the only well-tested flow.
+- **Extraction** — `extract.py` + `schoolio/schedule_detection.py`: detects schedule pages in syllabus files, an LLM extracts `{name, due_date, type, course_code}` items via function calling, results go to `out/*.json`. Supports PDF, XLSX, DOCX, TXT, CSV. Works but less battle-tested than the sync parser.
 - **Fine-tuning** — `scripts/*` + `schoolio/datagen/`: teacher model generates synthetic syllabus data, human review, QLoRA fine-tune of Granite 4.0 Nano (Unsloth), evaluation, export to Ollama. Experimental, requires Linux/CUDA.
 - **Blackboard Scraper** (`schoolio/sync/scraper.py`) — **NOT FULLY WORKING.** The interactive scraper is a best-effort attempt. Blackboard Ultra DOM varies by institution; course/syllabus detection may fail. This is a TODO item.
 
@@ -25,7 +25,7 @@ Phase plan + target metrics (corpus recall/precision ≥ 0.90, name similarity �
 ## Commands
 
 ```bash
-python extract.py [path/to.pdf] [--model ...] [--base-url ...] [--api-key ...] [--debug] [--profile] [--out-dir ./out]
+python extract.py [path/to/file] [--model ...] [--base-url ...] [--api-key ...] [--debug] [--profile] [--out-dir ./out]
 ```
 
 Fine-tuning pipeline, run in order:
@@ -43,10 +43,11 @@ Docker: `docker build -f Dockerfile -t ocr-app .`
 
 ```bash
 uv run python -m schoolio.sync.main                              # full pipeline
-uv run python -m schoolio.sync.main --skip-scrape                 # reuse previously downloaded PDFs
+uv run python -m schoolio.sync.main --skip-scrape                 # reuse previously downloaded files
 uv run python -m schoolio.sync.main --skip-parse                  # reuse previously parsed items.json
 uv run python -m schoolio.sync.main --skip-sync                   # extract only, no Google push
 uv run python -m schoolio.sync.main --semester "Fall 2026"        # override auto-detected semester
+uv run python -m schoolio.sync.main --skip-scrape --aggressive    # second LLM pass to catch missed items
 ```
 
 Sync requires `credentials.json` from Google Cloud (Calendar + Tasks APIs enabled). On first run, it starts a local OAuth flow and saves `token.json`. Both files are gitignored.
