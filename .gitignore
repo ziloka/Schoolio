@@ -222,3 +222,11 @@ token.json
 credentials.json
 blackboard_state.json
 node_modules
+
+*.npy
+*.npz
+*.safetensors
+
+# Local extractor training artifacts
+data/training/
+data/training_mixed/

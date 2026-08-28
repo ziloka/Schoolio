@@ -4,10 +4,11 @@ Guidance for AI agents in this repo. `CLAUDE.md` has a longer walkthrough; `scri
 
 ## What this is
 
-Four independent pipelines sharing a small library. **Only the sync pipeline with `--skip-scrape` is fully tested and expected to work.** The other features are proofs-of-concept that may need debugging.
+Five independent pipelines sharing a small library. **Only the sync pipeline with `--skip-scrape` is fully tested and expected to work.** The other features are proofs-of-concept that may need debugging.
 
 - **Online Sync** (`schoolio/sync/`) — **WORKING.** Drop PDFs, XLSX, DOCX, TXT, or CSV files into `synced_syllabi/`, run `uv run python -m schoolio.sync.main --skip-scrape`. Files are **grouped by course code** (inferred from filename or first 500 chars of content). All files in a group are concatenated and sent to the LLM in one call, so syllabus PDFs + weekly programs + xlsx schedules are cross-referenced together. Parses via OpenAI-compatible API, then pushes fixed events to Google Calendar and due dates to Google Tasks. The `--skip-scrape` path is the only well-tested flow.
-- **Extraction** — `extract.py` + `schoolio/schedule_detection.py`: detects schedule pages in syllabus files, an LLM extracts `{name, due_date, type, course_code}` items via function calling, results go to `out/*.json`. Supports PDF, XLSX, DOCX, TXT, CSV. Works but less battle-tested than the sync parser.
+- **Extraction** — `extract.py` + `schoolio/schedule_detection.py`: detects schedule pages in syllabus files, then extracts `{name, due_date, type, course_code}` items and writes to `out/*.json`. Two backends: an LLM via function calling (default, needs API key), or a **local TinyGrad model** (`--local`, fully offline). Supports PDF, XLSX, DOCX, TXT, CSV. Works but less battle-tested than the sync parser.
+- **Local Extractor** (`schoolio/local_extractor.py`) — a tiny (3.3M param, ~11 MB) encoder-only transformer built and trained **entirely in TinyGrad**. Tokenized with tiktoken's GPT-2 BPE (`r50k_base`), trained on a mix of synthetic syllabi and **API-distilled labels from real PDFs** (`--distill`). Runs fully offline via `extract.py --local`. This is the "local-first" privacy option.
 - **Fine-tuning** — `scripts/*` + `schoolio/datagen/`: teacher model generates synthetic syllabus data, human review, QLoRA fine-tune of Granite 4.0 Nano (Unsloth), evaluation, export to Ollama. Experimental, requires Linux/CUDA.
 - **Blackboard Scraper** (`schoolio/sync/scraper.py`) — **NOT FULLY WORKING.** The interactive scraper is a best-effort attempt. Blackboard Ultra DOM varies by institution; course/syllabus detection may fail. This is a TODO item.
 
@@ -21,12 +22,55 @@ Phase plan + target metrics (corpus recall/precision ≥ 0.90, name similarity �
   - `scripts/.env` — teacher model for generate/review/evaluate. Scripts load `scripts/.env` first, then root `.env` as fallback.
 - Default base URL is `https://openrouter.ai/api/v1` (OpenRouter for extraction). Ollama/Groq/OpenAI all work by changing `LLM_BASE_URL`.
 - Sync requires `playwright install chromium` after `uv sync` to download the browser binary.
+- The local extractor needs `tinygrad`, `tiktoken`, and `numpy` (already in `pyproject.toml`). It needs **no** API key and **no** `.env` for inference — only `--distill` data prep uses the API.
+- **No compiled C toolchain needed.** Training/inference run on CPU via TinyGrad; the weights are saved as `npz` (numpy), not safetensors, so the `clang` step is unnecessary.
 
 ## Commands
 
 ```bash
 python extract.py [path/to/file] [--model ...] [--base-url ...] [--api-key ...] [--debug] [--profile] [--out-dir ./out]
+python extract.py [path/to/file] --local   # fully offline TinyGrad model, no API key needed
 ```
+
+### Local Extractor pipeline
+
+The local model is a ~3.3M-param encoder-only transformer in `schoolio/local_extractor.py`, trained end-to-end in TinyGrad. Full pipeline:
+
+```bash
+# 1. Build tokenized training data (combines synthetic + API-distilled real PDFs)
+uv run python scripts/prepare_extraction_data.py --distill --workers 8 --augment 3 --output data/training_mixed/
+
+# 2. Train the model (~4 min for 12 epochs on CPU; TinyJit-compiled)
+uv run python scripts/train_local_extractor.py --data-dir data/training_mixed/ --epochs 12
+
+# 3. Extract offline — no .env, no API key
+uv run python extract.py --local "input_pdfs/EGS+4034+Syllabus+Fall+25.pdf"
+```
+
+Data-prep options (`scripts/prepare_extraction_data.py`):
+- `--input data/synthetic_data.jsonl` — tokenize the 200 committed synthetic syllabi.
+- `--augment N` — cheap programmatic variants per example (noise lines, swapped rows, extra columns). No API.
+- `--distill --pdf-dir input_pdfs` — run the API model over **real** PDFs to produce labeled spans (`--workers` parallelizes). This is what makes the model handle messy real-world PDFs.
+- `--output DIR` — writes `tokens.npy`, `labels.npy`, `info.json`. Input/validation split is 90/10.
+
+Training options (`scripts/train_local_extractor.py`): `--dim`, `--layers`, `--heads`, `--lr`, `--batch-size`, `--epochs`, `--pos-weight` (removed — uses plain BCE now). Model weights save to `schoolio/local_extractor_weights.npz` (gitignored). val precision/recall/F1 prints per epoch.
+
+Programmatic use:
+
+```python
+from schoolio.local_extractor import LocalExtractor
+
+extractor = LocalExtractor()
+extractor.load("schoolio/local_extractor_weights.npz")
+items = extractor.extract(schedule_text)   # -> list[GradedItem]
+```
+
+Known limitations of the local model:
+- Only reads the first 512 tokens of extracted schedule text (max seq len, an architecture constant). Longer schedules get truncated.
+- Date/type detection in post-processing is regex-based (`_detect_dates`, `_detect_type`, `_TYPE_KEYWORDS`) — heuristics, not learned fields.
+- Name cleanup is heuristic; header rows like `"Date Week 1 09 July"` can leak through as items.
+- `course_code` comes from a regex on kept lines (`_extract_course_code`); often empty on messy PDFs.
+- Lecture-only topic tables (no due dates, e.g. `PHY3063`) correctly return 0 items.
 
 Fine-tuning pipeline, run in order:
 
@@ -61,6 +105,7 @@ Calendar events go to a dedicated "Schoolio" calendar (created automatically) in
 - `extract.py` and `schoolio/sync/parser.py` use the `openai` SDK (works with OpenRouter/Ollama/Groq/OpenAI); the datagen/review scripts also use `openai` SDK. Keep each layer on its own SDK.
 - Schedule detection (`find_schedule_pages`) picks the single best continuous run of pages by total date count — one run per PDF, not all matching pages. Falls back to full document text if no schedule pages are found.
 - The scraper (`schoolio/sync/scraper.py`) is fully interactive — no hardcoded CSS selectors. It guides the user through clicking courses and captures downloads automatically. Sessions are persisted in `blackboard_state.json` (gitignored).
+- **Local extractor ≠ function calling.** `schoolio/local_extractor.py` is a bespoke encoder-only model (token `sigmoid` head → per-line probabilities) plus regex post-processing (`postprocess_lines`). It does **not** use `EXTRACT_TOOL` — do not try to route it through the datagen/finetune path. It shares only the `GradedItem` schema.
 
 ## Gotchas
 
@@ -72,3 +117,6 @@ Calendar events go to a dedicated "Schoolio" calendar (created automatically) in
 - `ROADMAP.md`'s file list is partly stale (e.g. it references a deleted `scripts/generate_training_data.py`).
 - **Sync module** requires `playwright install chromium` after `uv sync`. The scraper pauses for manual SSO login — wait for the browser prompt, then follow the interactive prompts. Course navigation is guided; no CSS selectors are needed.
 - The `extract.py` and `sync/parser.py` pre-checks validate that `LLM_API_KEY` is set before making any API calls. If you get a 401 from OpenRouter, check that your key has no surrounding quotes in `.env`.
+- **Local extractor artifacts are gitignored:** `schoolio/local_extractor_weights.npz` (model), `data/training*/` (training arrays). `extract.py --local` errors if the weights file is missing — train first.
+- `--distill` makes real API calls (one per PDF, ~50 for `input_pdfs/`) and requires a valid `.env` with `LLM_API_KEY`. Keep `--workers` modest to avoid OpenRouter rate limits.
+- The local model's threshold is adaptive (line max-prob × 0.45, floor 0.12), so the `threshold` constructor arg is only a starting point — don't tune it to fix extraction quality, tune the data/model instead.

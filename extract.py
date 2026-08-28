@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 import time
+from typing import Any
 
 import fitz  # pymupdf
 from dotenv import load_dotenv
@@ -158,6 +159,44 @@ def process_one_file(
         return file_path, total_pages, page_nums, None, str(e)
 
 
+def process_one_file_local(
+    file_path: str,
+    extractor: Any,
+    debug: bool,
+    out_dir: str,
+) -> tuple[str, int, list[int], list[GradedItem] | None, str | None]:
+    """Extract using the local TinyGrad model (no LLM API call, fully offline)."""
+    log = file_logger(file_path)
+    t_start = time.perf_counter()
+
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext == ".pdf":
+        total_pages, page_nums, file_text = _get_pdf_metadata(file_path, debug, out_dir)
+    else:
+        total_pages, page_nums = 0, []
+        file_text = read_file_text(file_path)
+
+    if not file_text:
+        log.warning("No text extracted from file")
+        return file_path, total_pages, page_nums, None, "no text found"
+
+    t_model = time.perf_counter()
+    try:
+        result = extractor.extract(file_text)
+    except Exception as e:
+        return file_path, total_pages, page_nums, None, f"local model failed: {e}"
+    t_done = time.perf_counter()
+
+    log.info(
+        "Local extraction: text=%.3fs model=%.3fs total=%.3fs (%d items)",
+        t_model - t_start,
+        t_done - t_model,
+        t_done - t_start,
+        len(result),
+    )
+    return file_path, total_pages, page_nums, result, None
+
+
 def _find_files(input_dir: str) -> list[str]:
     supported_extensions = (".pdf", ".xlsx", ".xls", ".docx", ".txt", ".csv")
     files = []
@@ -183,6 +222,7 @@ def main() -> None:
         help=f"OpenAI-compatible API base URL (default: $LLM_BASE_URL or {DEFAULT_BASE_URL})",
     )
     parser.add_argument("--api-key", default=os.environ.get("LLM_API_KEY", ""), help="API key (default: $LLM_API_KEY)")
+    parser.add_argument("--local", action="store_true", help="Use the local TinyGrad model instead of an API-based LLM")
     parser.add_argument(
         "--debug", action="store_true", help="Save annotated debug images and log to the output directory"
     )
@@ -197,16 +237,32 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if not args.api_key:
-        print("ERROR: LLM_API_KEY is not set. Add it to your .env file or pass --api-key.", file=sys.stderr)
-        sys.exit(1)
-
     os.makedirs(args.out_dir, exist_ok=True)
 
     if args.debug:
         setup_debug_logging(args.out_dir)
 
-    client = OpenAI(base_url=args.base_url, api_key=args.api_key)
+    if args.local:
+        try:
+            from schoolio.local_extractor import LocalExtractor
+
+            model_path = LocalExtractor.default_model_path()
+            if not os.path.exists(model_path):
+                print(f"ERROR: Local model weights not found at {model_path}")
+                print("  Train the model first: python scripts/train_local_extractor.py")
+                sys.exit(1)
+            extractor = LocalExtractor()
+            extractor.load(model_path)
+            print(f"Using local model (threshold={extractor.threshold})")
+        except ImportError as e:
+            print(f"ERROR: Could not import LocalExtractor: {e}")
+            print("  Install dependencies: pip install tinygrad tiktoken numpy")
+            sys.exit(1)
+    else:
+        if not args.api_key:
+            print("ERROR: LLM_API_KEY is not set. Add it to your .env file or pass --api-key.", file=sys.stderr)
+            sys.exit(1)
+        client = OpenAI(base_url=args.base_url, api_key=args.api_key)
 
     if args.file:
         file_paths = [args.file]
@@ -220,19 +276,24 @@ def main() -> None:
     print(f"Processing {len(file_paths)} file(s)...")
 
     for file_path in file_paths:
-        file_path, total_pages, page_nums, result, error = process_one_file(
-            file_path,
-            client,
-            args.model,
-            args.debug,
-            args.out_dir,
-        )
+        if args.local:
+            file_path, total_pages, page_nums, result, error = process_one_file_local(
+                file_path, extractor, args.debug, args.out_dir
+            )
+        else:
+            file_path, total_pages, page_nums, result, error = process_one_file(
+                file_path,
+                client,
+                args.model,
+                args.debug,
+                args.out_dir,
+            )
 
         print(f"\n{file_path}")
         if total_pages > 0:
             print(f"  {total_pages} pages total, schedule pages: {page_nums}")
         else:
-            print(f"  (non-PDF file)")
+            print("  (non-PDF file)")
 
         if error:
             print(f"  Error: {error}")

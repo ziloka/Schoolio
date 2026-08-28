@@ -38,6 +38,23 @@ LLM_API_KEY=gsk_your_key
 LLM_MODEL=llama-3.3-70b-versatile
 ```
 
+### Fully offline / no API key: local TinyGrad model
+
+**No API key needed, nothing ever leaves your machine.** A ~3.3M-param encoder-only transformer (trained in TinyGrad, ~11 MB weights) reads the schedule text and extracts items directly:
+
+```bash
+# 1. Build training data (synthetic + API-distilled real PDFs; --distill needs .env)
+uv run python scripts/prepare_extraction_data.py --distill --workers 8 --augment 3 --output data/training_mixed/
+
+# 2. Train (CPU, ~4 min; TinyJit-compiled)
+uv run python scripts/train_local_extractor.py --data-dir data/training_mixed/ --epochs 12
+
+# 3. Extract offline
+python extract.py --local "input_pdfs/EGS+4034+Syllabus+Fall+25.pdf"
+```
+
+The weights live at `schoolio/local_extractor_weights.npz` (gitignored). If it's missing, `extract.py --local` tells you to train first. See `AGENTS.md` → "Local Extractor pipeline" for full options and known limitations.
+
 ### 2. Google API (optional — only for syncing to Calendar/Tasks)
 
 If you want to push extracted due dates to Google Calendar and Google Tasks:
@@ -88,6 +105,9 @@ python extract.py --debug
 
 # Override model/key
 python extract.py --model google/gemini-2.5-flash --api-key sk-or-v1-...
+
+# Use the local TinyGrad model (offline, no API key / no .env needed)
+python extract.py --local syllabus.pdf
 ```
 
 Output goes to `out/` as JSON files (one per PDF). Each item has the schema:
@@ -118,7 +138,7 @@ uv run python -m schoolio.sync.main --semester "Fall 2026"  # override auto-dete
 
 1. **Schedule detection** (`schoolio/schedule_detection.py`) — Scans PDF pages for schedule keywords ("schedule", "course calendar", etc.) combined with date patterns. Finds all continuous runs of schedule pages and picks the run with the most dates. Falls back to full document text if no schedule pages are found.
 
-2. **Extraction** — Passes the full document text (with filename context) to an LLM via **function calling**. The model identifies every graded item including assignments, quizzes, exams, labs, discussion posts, participation, presentations, and more. The `EXTRACT_TOOL` schema constrains the output to `{name, due_date, type, course_code}`.
+2. **Extraction** — Passes the full document text (with filename context) to an LLM via **function calling**. The model identifies every graded item including assignments, quizzes, exams, labs, discussion posts, participation, presentations, and more. The `EXTRACT_TOOL` schema constrains the output to `{name, due_date, type, course_code}`. With `--local`, a small TinyGrad transformer predicts which text lines mention graded items, and regex post-processing assembles the `GradedItem` objects — fully offline.
 
 3. **Output** — JSON array of items written to `out/` (standalone) or `synced_syllabi/items.json` (sync pipeline).
 
