@@ -20,6 +20,7 @@ Usage:
 import argparse
 import json
 import os
+import sys
 
 from dotenv import load_dotenv
 
@@ -31,6 +32,7 @@ load_dotenv(os.path.join(_HERE, "..", ".env"))
 # ---------------------------------------------------------------------------
 # Display helpers
 # ---------------------------------------------------------------------------
+
 
 def format_items(assistant_msg: str) -> list:
     """Parse assistant JSON into a list of item dicts."""
@@ -53,7 +55,7 @@ def get_schedule_text(ex: dict) -> str:
             # Strip the "### Schedule Text:\n" prefix if present
             marker = "### Schedule Text:\n"
             if marker in content:
-                return content[content.index(marker) + len(marker):]
+                return content[content.index(marker) + len(marker) :]
             return content
     return ""
 
@@ -64,9 +66,9 @@ def print_example(ex: dict, index: int, total: int, max_text_lines: int = 40):
     items = format_items(assistant_msg)
     schedule_text = get_schedule_text(ex)
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"Example {index}/{total} — {source}")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     # Show schedule text for cross-referencing
     lines = schedule_text.splitlines()
@@ -92,6 +94,7 @@ def print_example(ex: dict, index: int, total: int, max_text_lines: int = 40):
 # ---------------------------------------------------------------------------
 # Manual review
 # ---------------------------------------------------------------------------
+
 
 def review_one(ex: dict, index: int, total: int, ask_reason: bool = False):
     """Show example and prompt for a/f/s/q. Returns (decision, reason)."""
@@ -144,10 +147,7 @@ def _build_review_user_content(ex: dict) -> str:
     """Format an example for the AI reviewer, including full schedule text."""
     schedule_text = get_schedule_text(ex)
     items = format_items(ex["messages"][-1]["content"])
-    return (
-        f"### Source schedule text:\n{schedule_text}\n\n"
-        f"### Extracted items:\n{json.dumps(items, indent=2)}"
-    )
+    return f"### Source schedule text:\n{schedule_text}\n\n### Extracted items:\n{json.dumps(items, indent=2)}"
 
 
 def build_fewshot_messages(seed_decisions: list) -> list:
@@ -155,7 +155,9 @@ def build_fewshot_messages(seed_decisions: list) -> list:
     messages = []
     for ex, decision, reason in seed_decisions:
         label = "approve" if decision == "a" else "flag"
-        reason_text = reason or ("all items match the source text" if label == "approve" else "items do not match source text")
+        reason_text = reason or (
+            "all items match the source text" if label == "approve" else "items do not match source text"
+        )
         messages.append({"role": "user", "content": _build_review_user_content(ex)})
         messages.append({"role": "assistant", "content": json.dumps({"decision": label, "reason": reason_text})})
     return messages
@@ -189,6 +191,7 @@ def ai_review_one(client, model: str, ex: dict, fewshot_messages: list) -> tuple
 # Main
 # ---------------------------------------------------------------------------
 
+
 def main():
     parser = argparse.ArgumentParser(description="Review training data with optional AI assistance.")
     parser.add_argument(
@@ -197,24 +200,19 @@ def main():
         help="JSONL file to review (default: training_data.jsonl)",
     )
     parser.add_argument(
-        "--seed", type=int, default=5,
-        help="Number of examples to review manually before AI takes over (default: 5)"
+        "--seed", type=int, default=5, help="Number of examples to review manually before AI takes over (default: 5)"
+    )
+    parser.add_argument("--manual", action="store_true", help="Disable AI review — manually review every example")
+    parser.add_argument(
+        "--model", default=os.environ.get("LLM_MODEL"), help="Model for AI review (default: $LLM_MODEL)"
     )
     parser.add_argument(
-        "--manual", action="store_true",
-        help="Disable AI review — manually review every example"
+        "--base-url",
+        default=os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1"),
+        help="API base URL (default: $LLM_BASE_URL)",
     )
     parser.add_argument(
-        "--model", default=os.environ.get("LLM_MODEL"),
-        help="Model for AI review (default: $LLM_MODEL)"
-    )
-    parser.add_argument(
-        "--base-url", default=os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1"),
-        help="API base URL (default: $LLM_BASE_URL)"
-    )
-    parser.add_argument(
-        "--api-key", default=os.environ.get("LLM_API_KEY", "ollama"),
-        help="API key (default: $LLM_API_KEY)"
+        "--api-key", default=os.environ.get("LLM_API_KEY", "ollama"), help="API key (default: $LLM_API_KEY)"
     )
     args = parser.parse_args()
 
@@ -222,7 +220,7 @@ def main():
         print(f"File not found: {args.file}")
         sys.exit(1)
 
-    with open(args.file, "r", encoding="utf-8") as f:
+    with open(args.file, encoding="utf-8") as f:
         examples = [json.loads(line) for line in f if line.strip()]
 
     print(f"Loaded {len(examples)} examples from {args.file}")
@@ -234,6 +232,7 @@ def main():
             print("Use --manual to skip AI review.")
             sys.exit(1)
         from openai import OpenAI
+
         client = OpenAI(base_url=args.base_url, api_key=args.api_key)
         print(f"AI review enabled — you review first {args.seed}, AI reviews the rest")
         print(f"AI model: {args.model}\n")
@@ -264,9 +263,9 @@ def main():
     remaining = examples[manual_count:]
     if use_ai and remaining and client:
         fewshot = build_fewshot_messages(seed_decisions)
-        print(f"\n{'='*60}")
+        print(f"\n{'=' * 60}")
         print(f"AI reviewing {len(remaining)} remaining examples...")
-        print(f"{'='*60}")
+        print(f"{'=' * 60}")
 
         ai_approved = ai_flagged = 0
         for i, ex in enumerate(remaining):
@@ -274,7 +273,7 @@ def main():
             source = ex.get("source_pdf") or ex.get("source", f"ex_{manual_count + i + 1}")
             items = format_items(ex["messages"][-1]["content"])
             tag = "APPROVE" if decision == "a" else "FLAG  "
-            print(f"  [{i+1}/{len(remaining)}] {tag}  {source[:40]:<40}  {len(items)} items  — {reason[:60]}")
+            print(f"  [{i + 1}/{len(remaining)}] {tag}  {source[:40]:<40}  {len(items)} items  — {reason[:60]}")
 
             if decision == "a":
                 approved.append(ex)

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import logging
 import os
@@ -9,14 +11,15 @@ from openai import OpenAI
 from schoolio.schedule_detection import (
     EXTRACT_TOOL,
     GradedItem,
-    find_schedule_pages,
     extract_schedule_text,
+    find_schedule_pages,
 )
+from schoolio.sync.config import SyncConfig
 
 logger = logging.getLogger("schoolio.sync.parser")
 
 
-def _infer_course_code(filename):
+def _infer_course_code(filename: str) -> str:
     stem = os.path.splitext(os.path.basename(filename))[0]
     patterns = [
         r"([A-Z]{2,4}\s*\d{3}[A-Z]?\b)",
@@ -31,7 +34,7 @@ def _infer_course_code(filename):
     return ""
 
 
-def parse_syllabi(pdf_paths, config):
+def parse_syllabi(pdf_paths: list[str], config: SyncConfig) -> list[GradedItem]:
     client = OpenAI(base_url=config.llm_base_url, api_key=config.llm_api_key)
     all_items: list[GradedItem] = []
 
@@ -47,7 +50,7 @@ def parse_syllabi(pdf_paths, config):
     return all_items
 
 
-def _parse_one_pdf(pdf_path, client, model):
+def _parse_one_pdf(pdf_path: str, client: OpenAI, model: str) -> list[GradedItem]:
     doc = fitz.open(pdf_path)
 
     schedule_pages = find_schedule_pages(doc)
@@ -70,7 +73,7 @@ def _parse_one_pdf(pdf_path, client, model):
     course_hint = f" (filename suggests course: {inferred_code})" if inferred_code else ""
 
     prompt = (
-        f"You are analyzing a course syllabus/schedule from the file \"{filename}\"{course_hint}.\n\n"
+        f'You are analyzing a course syllabus/schedule from the file "{filename}"{course_hint}.\n\n'
         "Extract EVERY graded item from this document using the extract_graded_items tool.\n\n"
         "### What to look for:\n"
         "- Assignments, homework, problem sets\n"
@@ -85,7 +88,7 @@ def _parse_one_pdf(pdf_path, client, model):
         "- Include EVERY graded item — do not skip any, even if they seem minor.\n"
         "- If a discussion has multiple posts due on different dates, list each separately.\n"
         "- If an item has no specific due date but a week or month, use the 15th of that month.\n"
-        "- Due dates must be in MM/DD format like \"1/28\" or \"2/4\". Use 'TBD' if unknown.\n"
+        '- Due dates must be in MM/DD format like "1/28" or "2/4". Use \'TBD\' if unknown.\n'
         "- Set the course_code to the course number found in the syllabus header (e.g. 'CMSC331', 'MATH141').\n\n"
         f"### Text:\n{full_text}"
     )
@@ -93,7 +96,7 @@ def _parse_one_pdf(pdf_path, client, model):
     response = client.chat.completions.create(
         model=model,
         messages=[{"role": "user", "content": prompt}],
-        tools=[EXTRACT_TOOL],
+        tools=[EXTRACT_TOOL],  # type: ignore[list-item]
         temperature=0.2,
     )
 
@@ -102,7 +105,7 @@ def _parse_one_pdf(pdf_path, client, model):
         logger.warning("  LLM did not call extract_graded_items, trying content fallback")
         return _fallback_parse(choice.message.content, inferred_code)
 
-    args = choice.message.tool_calls[0].function.arguments
+    args = choice.message.tool_calls[0].function.arguments  # type: ignore[union-attr]
     parsed = json.loads(args)
 
     course_code = parsed.get("course_code", inferred_code)
@@ -114,7 +117,7 @@ def _parse_one_pdf(pdf_path, client, model):
     return items
 
 
-def _fallback_parse(content, inferred_code=""):
+def _fallback_parse(content: str | None, inferred_code: str = "") -> list[GradedItem]:
     if not content:
         return []
     items = []
@@ -140,6 +143,17 @@ def classify_item_type(item_type: str) -> str:
     lower = item_type.lower()
     if lower in ("quiz", "exam", "test", "midterm", "final", "lab practical"):
         return "fixed"
-    if lower in ("assignment", "homework", "project", "essay", "paper", "discussion", "lab report", "participation", "presentation", "lab"):
+    if lower in (
+        "assignment",
+        "homework",
+        "project",
+        "essay",
+        "paper",
+        "discussion",
+        "lab report",
+        "participation",
+        "presentation",
+        "lab",
+    ):
         return "due_date"
     return "due_date"

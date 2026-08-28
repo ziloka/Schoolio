@@ -1,7 +1,7 @@
 import asyncio
 import os
 import random
-from typing import Callable, Dict, List, Optional, Tuple
+from collections.abc import Callable
 
 from openai import AsyncOpenAI
 
@@ -16,9 +16,9 @@ class SyllabusGenerator:
 
     def __init__(
         self,
-        api_key: Optional[str] = None,
-        base_url: Optional[str] = None,
-        model: Optional[str] = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
         requests_per_minute: int = 60,
     ):
         self.client = AsyncOpenAI(
@@ -28,7 +28,7 @@ class SyllabusGenerator:
         self.model = model or os.environ.get("LLM_MODEL", "gpt-4o-mini")
         self.rate_limiter = RateLimiter(requests_per_minute)
 
-    def random_config(self, difficulty_target: Optional[str] = None) -> GenerationConfig:
+    def random_config(self, difficulty_target: str | None = None) -> GenerationConfig:
         max_attempts = 50
         for _ in range(max_attempts):
             config = GenerationConfig(
@@ -43,9 +43,9 @@ class SyllabusGenerator:
 
     async def generate_variant(
         self,
-        seed_json: Dict,
-        config: Optional[GenerationConfig] = None,
-    ) -> Tuple[str, GenerationConfig]:
+        seed_json: dict,
+        config: GenerationConfig | None = None,
+    ) -> tuple[str, GenerationConfig]:
         """Generate a single syllabus document."""
         if config is None:
             config = self.random_config()
@@ -59,17 +59,18 @@ class SyllabusGenerator:
             messages=[{"role": "user", "content": prompt}],
         )
 
-        return response.choices[0].message.content, config
+        content = response.choices[0].message.content
+        return content or "", config
 
     async def generate_dataset(
         self,
         target_count: int = 2000,
-        difficulty_distribution: Optional[Dict[str, float]] = None,
-        seeds: Optional[List[Dict]] = None,
+        difficulty_distribution: dict[str, float] | None = None,
+        seeds: list[dict] | None = None,
         concurrency: int = 8,
-        progress_callback: Optional[Callable[[], None]] = None,
-        on_error: Optional[Callable[[int, Exception], None]] = None,
-    ) -> List[Dict]:
+        progress_callback: Callable[[], None] | None = None,
+        on_error: Callable[[int, Exception], None] | None = None,
+    ) -> list[dict]:
         """Generate a full dataset concurrently.
 
         Uses asyncio.Semaphore to cap the number of in-flight API requests.
@@ -85,16 +86,13 @@ class SyllabusGenerator:
         if difficulty_distribution is None:
             difficulty_distribution = {"easy": 0.25, "medium": 0.50, "hard": 0.25}
 
-        difficulty_counts = {
-            diff: int(target_count * pct)
-            for diff, pct in difficulty_distribution.items()
-        }
+        difficulty_counts = {diff: int(target_count * pct) for diff, pct in difficulty_distribution.items()}
         total_assigned = sum(difficulty_counts.values())
         if total_assigned < target_count:
             difficulty_counts["medium"] += target_count - total_assigned
 
         # Build flat list of (index, seed, difficulty) work items
-        work_items: List[Tuple[int, Dict, str]] = []
+        work_items: list[tuple[int, dict, str]] = []
         for difficulty, count in difficulty_counts.items():
             variants_per_seed = max(1, count // len(seeds))
             extra = count % len(seeds)
@@ -103,10 +101,10 @@ class SyllabusGenerator:
                 for _ in range(n):
                     work_items.append((len(work_items), seed, difficulty))
 
-        results: List[Optional[Dict]] = [None] * len(work_items)
+        results: list[dict | None] = [None] * len(work_items)
         sem = asyncio.Semaphore(concurrency)
 
-        async def process_item(idx: int, seed: Dict, difficulty: str):
+        async def process_item(idx: int, seed: dict, difficulty: str):
             async with sem:
                 try:
                     config = self.random_config(difficulty_target=difficulty)

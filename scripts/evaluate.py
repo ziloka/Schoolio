@@ -24,19 +24,19 @@ import os
 import sys  # kept for sys.exit
 from difflib import SequenceMatcher
 
-from dotenv import load_dotenv
 import ollama
-
-_HERE = os.path.dirname(os.path.abspath(__file__))
-load_dotenv(os.path.join(_HERE, ".env"))           # scripts/.env
-load_dotenv(os.path.join(_HERE, "..", ".env"))     # root .env (fallback)
+from dotenv import load_dotenv
 
 from schoolio.schedule_detection import EXTRACT_TOOL
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(_HERE, ".env"))  # scripts/.env
+load_dotenv(os.path.join(_HERE, "..", ".env"))  # root .env (fallback)
 
 # ---------------------------------------------------------------------------
 # Matching helpers
 # ---------------------------------------------------------------------------
+
 
 def _normalize_date(d: str) -> str:
     """Strip leading zeros: '01/05' → '1/5'."""
@@ -117,6 +117,7 @@ def evaluate_example(predicted: list, ground_truth: list) -> dict:
 # Inference
 # ---------------------------------------------------------------------------
 
+
 def run_inference(client, model: str, user_content: str):
     """Returns (items_list, error_str). items_list is [] on error."""
     try:
@@ -160,29 +161,28 @@ def parse_gt(gt_msg: dict):
 # Main
 # ---------------------------------------------------------------------------
 
+
 def main():
     parser = argparse.ArgumentParser(description="Evaluate extraction model on a test set.")
     parser.add_argument(
-        "--model", default=os.environ.get("LLM_MODEL", "granite4:350m"),
-        help="Ollama model name (default: $LLM_MODEL or granite4:350m)"
+        "--model",
+        default=os.environ.get("LLM_MODEL", "granite4:350m"),
+        help="Ollama model name (default: $LLM_MODEL or granite4:350m)",
     )
     parser.add_argument(
-        "--base-url", default=os.environ.get("LLM_BASE_URL", "http://localhost:11434"),
-        help="Ollama host URL (default: $LLM_BASE_URL or http://localhost:11434)"
+        "--base-url",
+        default=os.environ.get("LLM_BASE_URL", "http://localhost:11434"),
+        help="Ollama host URL (default: $LLM_BASE_URL or http://localhost:11434)",
     )
     parser.add_argument(
         "--file",
         default=os.path.join(os.path.dirname(__file__), "test_data.jsonl"),
-        help="Test JSONL file (default: scripts/test_data.jsonl)"
+        help="Test JSONL file (default: scripts/test_data.jsonl)",
     )
     parser.add_argument(
-        "--verbose", "-v", action="store_true",
-        help="Print per-example details including missed/extra items"
+        "--verbose", "-v", action="store_true", help="Print per-example details including missed/extra items"
     )
-    parser.add_argument(
-        "--output", default=None,
-        help="Write per-example results to a JSON file"
-    )
+    parser.add_argument("--output", default=None, help="Write per-example results to a JSON file")
     args = parser.parse_args()
 
     if not os.path.exists(args.file):
@@ -190,7 +190,7 @@ def main():
         print("Create one with: python scripts/split_data.py")
         sys.exit(1)
 
-    with open(args.file, "r", encoding="utf-8") as f:
+    with open(args.file, encoding="utf-8") as f:
         examples = [json.loads(line) for line in f if line.strip()]
 
     print(f"Test examples: {len(examples)}")
@@ -201,7 +201,7 @@ def main():
     inference_errors = 0
 
     for i, ex in enumerate(examples):
-        source = ex.get("source_pdf", f"ex_{i+1}")
+        source = ex.get("source_pdf", f"ex_{i + 1}")
         user_content = ex["messages"][0]["content"]
         gt_msg = ex["messages"][1]
 
@@ -217,9 +217,14 @@ def main():
             inference_errors += 1
             row = {
                 "source": source,
-                "n_gt": len(gt_items), "n_pred": 0, "n_matched": 0,
-                "precision": 0.0, "recall": 0.0, "f1": 0.0,
-                "avg_name_sim": 0.0, "name_exact_rate": 0.0,
+                "n_gt": len(gt_items),
+                "n_pred": 0,
+                "n_matched": 0,
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "avg_name_sim": 0.0,
+                "name_exact_rate": 0.0,
                 "error": error,
             }
         else:
@@ -244,7 +249,9 @@ def main():
         return
 
     n = len(all_results)
-    avg = lambda k: sum(r.get(k, 0) for r in all_results) / n
+
+    def avg(k: str) -> float:
+        return sum(r.get(k, 0) for r in all_results) / n
 
     total_gt = sum(r.get("n_gt", 0) for r in all_results)
     total_pred = sum(r.get("n_pred", 0) for r in all_results)
@@ -255,14 +262,14 @@ def main():
     print("=" * 52)
     print(f"  Inference success:  {(n - inference_errors) / n:.1%}")
     print()
-    print(f"  Per-example averages:")
+    print("  Per-example averages:")
     print(f"    Recall:           {avg('recall'):.3f}")
     print(f"    Precision:        {avg('precision'):.3f}")
     print(f"    F1:               {avg('f1'):.3f}")
     print(f"    Name similarity:  {avg('avg_name_sim'):.3f}")
     print(f"    Name exact (≥95%){avg('name_exact_rate'):.3f}")
     print()
-    print(f"  Corpus totals:")
+    print("  Corpus totals:")
     print(f"    GT items:         {total_gt}")
     print(f"    Predicted items:  {total_pred}")
     print(f"    Matched:          {total_matched}")

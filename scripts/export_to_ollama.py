@@ -43,6 +43,7 @@ SYSTEM_PROMPT = (
 # Backend detection
 # ---------------------------------------------------------------------------
 
+
 def docker_available() -> bool:
     if not shutil.which("docker"):
         return False
@@ -53,6 +54,7 @@ def docker_available() -> bool:
 # ---------------------------------------------------------------------------
 # Docker-based conversion (fast, no compilation)
 # ---------------------------------------------------------------------------
+
 
 def convert_with_docker(merged_dir: str, gguf_dir: str, quantization: str) -> str:
     """Merge HF model → GGUF using the llama.cpp Docker image.
@@ -72,27 +74,44 @@ def convert_with_docker(merged_dir: str, gguf_dir: str, quantization: str) -> st
     # Step 1: HF safetensors → f16 GGUF
     print(f"  Pulling {LLAMACPP_DOCKER_IMAGE} (cached after first pull)...")
     print("  Converting HF model → f16 GGUF...")
-    subprocess.run([
-        "docker", "run", "--rm",
-        "-v", f"{abs_merged}:/model",
-        "-v", f"{abs_gguf}:/output",
-        LLAMACPP_DOCKER_IMAGE,
-        "python", "/app/convert_hf_to_gguf.py", "/model",
-        "--outfile", f"/output/{f16_name}",
-        "--outtype", "f16",
-    ], check=True)
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-v",
+            f"{abs_merged}:/model",
+            "-v",
+            f"{abs_gguf}:/output",
+            LLAMACPP_DOCKER_IMAGE,
+            "python",
+            "/app/convert_hf_to_gguf.py",
+            "/model",
+            "--outfile",
+            f"/output/{f16_name}",
+            "--outtype",
+            "f16",
+        ],
+        check=True,
+    )
 
     # Step 2: Quantize f16 GGUF → target quantization
     print(f"  Quantizing to {quant_upper}...")
-    subprocess.run([
-        "docker", "run", "--rm",
-        "-v", f"{abs_gguf}:/output",
-        LLAMACPP_DOCKER_IMAGE,
-        "llama-quantize",
-        f"/output/{f16_name}",
-        f"/output/{final_name}",
-        quant_upper,
-    ], check=True)
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-v",
+            f"{abs_gguf}:/output",
+            LLAMACPP_DOCKER_IMAGE,
+            "llama-quantize",
+            f"/output/{f16_name}",
+            f"/output/{final_name}",
+            quant_upper,
+        ],
+        check=True,
+    )
 
     # Clean up intermediate f16 file
     f16_path = os.path.join(abs_gguf, f16_name)
@@ -105,6 +124,7 @@ def convert_with_docker(merged_dir: str, gguf_dir: str, quantization: str) -> st
 # ---------------------------------------------------------------------------
 # Unsloth-based conversion (fallback, compiles llama.cpp on first run)
 # ---------------------------------------------------------------------------
+
 
 def convert_with_unsloth(model, tokenizer, gguf_dir: str, quantization: str) -> str:
     """Convert to GGUF using Unsloth's built-in method.
@@ -124,28 +144,27 @@ def convert_with_unsloth(model, tokenizer, gguf_dir: str, quantization: str) -> 
 # Main
 # ---------------------------------------------------------------------------
 
+
 def main():
     parser = argparse.ArgumentParser(description="Export fine-tuned model to Ollama.")
     parser.add_argument(
         "--model-dir",
         default=os.path.join(os.path.dirname(__file__), "output"),
-        help="Directory containing the fine-tuned LoRA adapter (default: scripts/output)"
+        help="Directory containing the fine-tuned LoRA adapter (default: scripts/output)",
+    )
+    parser.add_argument("--name", default="syllabus-extractor", help="Ollama model name (default: syllabus-extractor)")
+    parser.add_argument("--quantization", default="q4_k_m", help="GGUF quantization type (default: q4_k_m)")
+    parser.add_argument(
+        "--backend",
+        choices=["auto", "docker", "unsloth"],
+        default="auto",
+        help="Conversion backend (default: auto — uses Docker if available, else Unsloth)",
     )
     parser.add_argument(
-        "--name", default="syllabus-extractor",
-        help="Ollama model name (default: syllabus-extractor)"
-    )
-    parser.add_argument(
-        "--quantization", default="q4_k_m",
-        help="GGUF quantization type (default: q4_k_m)"
-    )
-    parser.add_argument(
-        "--backend", choices=["auto", "docker", "unsloth"], default="auto",
-        help="Conversion backend (default: auto — uses Docker if available, else Unsloth)"
-    )
-    parser.add_argument(
-        "--load-in-4bit", action="store_true", default=False,
-        help="Load adapter in 4-bit. Leave off for unsloth/*-bnb-4bit base models."
+        "--load-in-4bit",
+        action="store_true",
+        default=False,
+        help="Load adapter in 4-bit. Leave off for unsloth/*-bnb-4bit base models.",
     )
     args = parser.parse_args()
 
@@ -186,7 +205,7 @@ def main():
     # Write Modelfile
     modelfile_path = os.path.join(args.model_dir, "Modelfile")
     with open(modelfile_path, "w") as f:
-        f.write(f'FROM {gguf_path}\n\n')
+        f.write(f"FROM {gguf_path}\n\n")
         f.write(f'SYSTEM "{SYSTEM_PROMPT}"\n\n')
         f.write("PARAMETER temperature 0\n")
         f.write("PARAMETER top_p 0\n")
@@ -197,7 +216,7 @@ def main():
         subprocess.run(["ollama", "create", args.name, "-f", modelfile_path], check=True)
         print(f"\nDone! Run: python extract.py --model {args.name}")
     else:
-        print(f"\nOllama not found on this machine.")
+        print("\nOllama not found on this machine.")
         print(f"Copy {gguf_path} to your local machine, then:")
         print(f"  ollama create {args.name} -f Modelfile")
         print(f"\nModelfile written to: {modelfile_path}")

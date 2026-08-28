@@ -1,10 +1,6 @@
-"""Split approved training data into train and test sets.
+"""Split approved training data into train and test sets."""
 
-Usage:
-    python scripts/split_data.py                      # 80/20 split
-    python scripts/split_data.py --test-ratio 0.15    # 85/15 split
-    python scripts/split_data.py --seed 99
-"""
+from __future__ import annotations
 
 import argparse
 import json
@@ -12,12 +8,12 @@ import os
 import random
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Split JSONL into train/test.")
     parser.add_argument(
         "--file",
         default=os.path.join(os.path.dirname(__file__), "training_data_approved.jsonl"),
-        help="Approved JSONL to split (default: training_data_approved.jsonl)"
+        help="Approved JSONL to split (default: training_data_approved.jsonl)",
     )
     parser.add_argument("--test-ratio", type=float, default=0.2, help="Test fraction (default: 0.2)")
     parser.add_argument("--seed", type=int, default=42, help="Random seed (default: 42)")
@@ -28,7 +24,7 @@ def main():
         print("Run generate_training_data.py and review_data.py first.")
         return
 
-    with open(args.file, "r", encoding="utf-8") as f:
+    with open(args.file, encoding="utf-8") as f:
         examples = [json.loads(line) for line in f if line.strip()]
 
     random.seed(args.seed)
@@ -42,7 +38,7 @@ def main():
     train_path = os.path.join(base, "train_data.jsonl")
     test_path = os.path.join(base, "test_data.jsonl")
 
-    def write_jsonl(path, rows):
+    def write_jsonl(path: str, rows: list[dict]) -> None:
         with open(path, "w", encoding="utf-8") as f:
             for row in rows:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")

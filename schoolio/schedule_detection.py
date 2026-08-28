@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 import os
 import re
-from typing import List
+from typing import Any
 
 import fitz
 from pydantic import BaseModel
@@ -14,7 +16,7 @@ class GradedItem(BaseModel):
 
 
 class ExtractionResult(BaseModel):
-    items: List[GradedItem]
+    items: list[GradedItem]
 
 
 SCHEDULE_KEYWORDS = [
@@ -57,15 +59,15 @@ _DATE_PATTERN = re.compile(
 MIN_CONTINUATION_DATES = 3
 
 # Matches bullet/numbered list items: "- foo", "• foo", "1. foo", "2) foo"
-_LIST_MARKER_PATTERN = re.compile(r'^\s*(?:[-•*▪◦]|\d+[.):])\s+\S', re.MULTILINE)
+_LIST_MARKER_PATTERN = re.compile(r"^\s*(?:[-•*▪◦]|\d+[.):])\s+\S", re.MULTILINE)
 
 
-def _has_list_structure(text):
+def _has_list_structure(text: str) -> bool:
     """Return True if the page contains bullet or numbered list items."""
     return bool(_LIST_MARKER_PATTERN.search(text))
 
 
-def find_schedule_keyword_y(page):
+def find_schedule_keyword_y(page: fitz.Page) -> tuple[float | None, str | None]:
     """Find the y-coordinate of the first schedule keyword on a page.
     Returns (keyword_y, matched_keyword) or (None, None) if not found."""
     for kw in SCHEDULE_KEYWORDS:
@@ -76,7 +78,7 @@ def find_schedule_keyword_y(page):
     return None, None
 
 
-def find_schedule_pages(doc):
+def find_schedule_pages(doc: fitz.Document) -> list[dict[str, Any]]:
     """Find the best continuous run of schedule pages.
 
     Collects all continuous runs (started by a keyword+dates page,
@@ -87,8 +89,8 @@ def find_schedule_pages(doc):
         page_no, reason, keyword_y, matched_keyword, date_count,
         sample_dates, running_date_total
     """
-    runs = []          # list of (total_dates, [page_dicts])
-    current_run = []
+    runs: list[tuple[int, list[dict[str, Any]]]] = []
+    current_run: list[dict[str, Any]] = []
     in_schedule = False
     running_date_total = 0
 
@@ -106,26 +108,30 @@ def find_schedule_pages(doc):
             in_schedule = True
             running_date_total = len(dates)
             keyword_y, matched_kw = find_schedule_keyword_y(page)
-            current_run = [{
-                "page_no": page_no,
-                "reason": "schedule start",
-                "keyword_y": keyword_y,
-                "matched_keyword": matched_kw,
-                "date_count": len(dates),
-                "sample_dates": dates[:5],
-                "running_date_total": running_date_total,
-            }]
+            current_run = [
+                {
+                    "page_no": page_no,
+                    "reason": "schedule start",
+                    "keyword_y": keyword_y,
+                    "matched_keyword": matched_kw,
+                    "date_count": len(dates),
+                    "sample_dates": dates[:5],
+                    "running_date_total": running_date_total,
+                }
+            ]
         elif in_schedule and (len(dates) >= MIN_CONTINUATION_DATES or (dates and _has_list_structure(text))):
             running_date_total += len(dates)
-            current_run.append({
-                "page_no": page_no,
-                "reason": "schedule continuation",
-                "keyword_y": None,
-                "matched_keyword": None,
-                "date_count": len(dates),
-                "sample_dates": dates[:5],
-                "running_date_total": running_date_total,
-            })
+            current_run.append(
+                {
+                    "page_no": page_no,
+                    "reason": "schedule continuation",
+                    "keyword_y": None,
+                    "matched_keyword": None,
+                    "date_count": len(dates),
+                    "sample_dates": dates[:5],
+                    "running_date_total": running_date_total,
+                }
+            )
         elif in_schedule:
             runs.append((running_date_total, current_run))
             current_run = []
@@ -144,7 +150,7 @@ def find_schedule_pages(doc):
     return best_run
 
 
-def _extract_page_text(page, keyword_y=None):
+def _extract_page_text(page: fitz.Page, keyword_y: float | None = None) -> str:
     """Extract text from a page using PyMuPDF.
 
     keyword_y, if given, clips extraction to content below that line.
@@ -155,7 +161,7 @@ def _extract_page_text(page, keyword_y=None):
     return page.get_text(clip=clip)
 
 
-def extract_schedule_text(doc, schedule_pages):
+def extract_schedule_text(doc: fitz.Document, schedule_pages: list[dict[str, Any]]) -> str:
     """Extract text from only the identified schedule pages."""
     texts = []
     for page_info in schedule_pages:
@@ -165,7 +171,7 @@ def extract_schedule_text(doc, schedule_pages):
     return "\n\n".join(texts)
 
 
-EXTRACT_TOOL = {
+EXTRACT_TOOL: dict[str, Any] = {
     "type": "function",
     "function": {
         "name": "extract_graded_items",
@@ -184,8 +190,14 @@ EXTRACT_TOOL = {
                         "type": "object",
                         "properties": {
                             "name": {"type": "string", "description": "Name of the graded item"},
-                            "due_date": {"type": "string", "description": "Due date in MM/DD format, e.g. '1/28' or '2/4'. If only a month is given, use the 15th. If no date is found, use 'TBD'."},
-                            "type": {"type": "string", "description": "Item type: assignment, quiz, exam, lab, project, homework, essay, paper, discussion, participation, or other"},
+                            "due_date": {
+                                "type": "string",
+                                "description": "Due date in MM/DD format, e.g. '1/28' or '2/4'. If only a month is given, use the 15th. If no date is found, use 'TBD'.",
+                            },
+                            "type": {
+                                "type": "string",
+                                "description": "Item type: assignment, quiz, exam, lab, project, homework, essay, paper, discussion, participation, or other",
+                            },
                         },
                         "required": ["name", "due_date", "type"],
                     },
@@ -197,7 +209,13 @@ EXTRACT_TOOL = {
 }
 
 
-def save_debug_pages(doc, schedule_pages, pdf_path, output_dir="debug_output", dpi=150):
+def save_debug_pages(
+    doc: fitz.Document,
+    schedule_pages: list[dict[str, Any]],
+    pdf_path: str,
+    output_dir: str = "debug_output",
+    dpi: int = 150,
+) -> None:
     """Render annotated debug images for schedule pages only.
 
     The keyword crop line is drawn in red. Detected dates are highlighted
@@ -219,13 +237,16 @@ def save_debug_pages(doc, schedule_pages, pdf_path, output_dir="debug_output", d
         if info.get("keyword_y") is not None:
             y = info["keyword_y"]
             page.draw_line(
-                (0, y), (page.rect.width, y),
-                color=(1, 0, 0), width=2,
+                (0, y),
+                (page.rect.width, y),
+                color=(1, 0, 0),
+                width=2,
             )
             page.insert_text(
                 (4, y - 4),
                 f'keyword: "{info.get("matched_keyword", "?")}" — crop line',
-                fontsize=9, color=(1, 0, 0),
+                fontsize=9,
+                color=(1, 0, 0),
             )
 
         # Highlight date matches (yellow boxes)

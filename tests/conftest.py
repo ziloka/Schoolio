@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import os
 import sys
+from typing import Any
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -7,7 +10,7 @@ from schoolio.schedule_detection import GradedItem
 from schoolio.sync.config import SyncConfig
 
 
-def make_config(**overrides) -> SyncConfig:
+def make_config(**overrides: Any) -> SyncConfig:
     kwargs = dict(
         blackboard_url="https://test.blackboard.com/ultra/",
         credentials_path="/tmp/test_creds.json",
@@ -22,5 +25,5 @@ def make_config(**overrides) -> SyncConfig:
     return SyncConfig(**kwargs)
 
 
-def make_item(name="Homework 1", due_date="10/15", item_type="assignment") -> GradedItem:
+def make_item(name: str = "Homework 1", due_date: str = "10/15", item_type: str = "assignment") -> GradedItem:
     return GradedItem(name=name, due_date=due_date, type=item_type)

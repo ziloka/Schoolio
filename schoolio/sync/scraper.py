@@ -1,11 +1,15 @@
+from __future__ import annotations
+
 import json
 import logging
 import os
 import re
 import time
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Download, ElementHandle, Page, sync_playwright
+
+from schoolio.sync.config import SyncConfig
 
 logger = logging.getLogger("schoolio.sync.scraper")
 
@@ -30,7 +34,7 @@ SYLLABUS_SELECTORS = [
 ]
 
 
-def _load_state():
+def _load_state() -> dict:
     try:
         with open(STATE_FILE) as f:
             return json.load(f)
@@ -38,21 +42,18 @@ def _load_state():
         return {}
 
 
-def _save_state(state):
+def _save_state(state: dict) -> None:
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, indent=2)
 
 
-def scrape_blackboard(config):
+def scrape_blackboard(config: SyncConfig) -> list[str]:
     os.makedirs(config.download_dir, exist_ok=True)
     downloaded_files = []
     state = _load_state()
 
     if not config.blackboard_url:
-        raise ValueError(
-            "BLACKBOARD_URL is not set. Add it to your .env file "
-            "(see .env.example for the format)."
-        )
+        raise ValueError("BLACKBOARD_URL is not set. Add it to your .env file (see .env.example for the format).")
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=False)
@@ -99,7 +100,7 @@ def scrape_blackboard(config):
             if not course_urls:
                 print("\n  Could not find other courses automatically.")
                 print("  Let me try a different approach.")
-                course_urls = _try_find_all_courses(page, example_url)
+                course_urls = _try_find_all_courses(page)
 
             state["course_urls"] = course_urls
             _save_state(state)
@@ -110,9 +111,7 @@ def scrape_blackboard(config):
 
         if course_urls:
             for idx, (name, url) in enumerate(course_urls):
-                already_done = any(
-                    name in f for f in state.get("completed_courses", [])
-                )
+                already_done = any(name in f for f in state.get("completed_courses", []))
                 if already_done:
                     print(f"  [{idx + 1}/{len(course_urls)}] {name} — already done, skipping")
                     continue
@@ -158,7 +157,7 @@ def scrape_blackboard(config):
     return downloaded_files
 
 
-def _find_courses(page, example_url):
+def _find_courses(page: Page, example_url: str) -> list[tuple[str, str]]:
     course_id = _extract_course_id(example_url)
     if not course_id:
         return []
@@ -182,8 +181,7 @@ def _find_courses(page, example_url):
     return candidates
 
 
-def _try_find_all_courses(page, example_url):
-    dashboard_url = page.url
+def _try_find_all_courses(page: Page) -> list[tuple[str, str]]:
     all_links = page.eval_on_selector_all(
         "a",
         """els => els.map(el => ({
@@ -208,9 +206,7 @@ def _try_find_all_courses(page, example_url):
     print(f"  Sample: {', '.join(sample)}{'...' if len(names) > 10 else ''}")
     match = input("  Course name (or blank to skip): ").strip()
     if match:
-        filtered = [
-            (n, u) for n, u in same_origin if match.lower() in n.lower()
-        ]
+        filtered = [(n, u) for n, u in same_origin if match.lower() in n.lower()]
         if filtered:
             print(f"  Matched {len(filtered)} course(s).")
             return filtered
@@ -218,7 +214,7 @@ def _try_find_all_courses(page, example_url):
     return []
 
 
-def _extract_course_id(url):
+def _extract_course_id(url: str) -> str | None:
     for pattern in [
         r"course[Ii][dD]=([^&/?#]+)",
         r"courseId/([^&/?#]+)",
@@ -231,7 +227,9 @@ def _extract_course_id(url):
     return None
 
 
-def _process_content(page, config, label, selectors, manual_allowed=True):
+def _process_content(
+    page: Page, config: SyncConfig, label: str, selectors: list[str], manual_allowed: bool = True
+) -> list[str]:
     link = _find_first_link(page, selectors)
     files = []
     label_cap = label.capitalize()
@@ -259,26 +257,24 @@ def _process_content(page, config, label, selectors, manual_allowed=True):
     else:
         print(f"    No {label} link found automatically.")
 
-    need_manual = manual_allowed and (
-        link is None or not link.get_attribute("href")
-    )
+    need_manual = manual_allowed and (link is None or not link.get_attribute("href"))
     if need_manual:
         print(f"    If you see the {label} on this page,")
-        print(f"    click to download it now. The script will capture it.")
-        dl = _wait_for_download(page, timeout_sec=60)
-        if dl:
+        print("    click to download it now. The script will capture it.")
+        manual_dl = _wait_for_download(page, timeout_sec=60)
+        if manual_dl:
             path = os.path.join(
                 config.download_dir,
-                os.path.basename(dl.suggested_filename),
+                os.path.basename(manual_dl.suggested_filename),
             )
-            dl.save_as(path)
+            manual_dl.save_as(path)
             files.append(path)
             print(f"    Captured manual {label} download: {path}")
 
     return files
 
 
-def _find_first_link(page, selectors):
+def _find_first_link(page: Page, selectors: list[str]) -> ElementHandle | None:
     for selector in selectors:
         el = page.query_selector(selector)
         if el:
@@ -286,11 +282,13 @@ def _find_first_link(page, selectors):
     return None
 
 
-def _wait_for_download(page, timeout_sec=60):
-    download = None
-    def on_download(dl):
+def _wait_for_download(page: Page, timeout_sec: int = 60) -> Download | None:
+    download: Download | None = None
+
+    def on_download(dl: Download) -> None:
         nonlocal download
         download = dl
+
     page.on("download", on_download)
     deadline = time.time() + timeout_sec
     while time.time() < deadline:

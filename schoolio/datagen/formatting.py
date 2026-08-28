@@ -1,9 +1,7 @@
 import json
 from datetime import datetime
-from typing import Dict
 
 from schoolio.datagen.config import GenerationConfig
-
 
 SYSTEM_PROMPT = (
     "You are a precise data extractor. "
@@ -12,7 +10,7 @@ SYSTEM_PROMPT = (
 )
 
 
-def build_generation_prompt(seed_json: Dict, config: GenerationConfig) -> str:
+def build_generation_prompt(seed_json: dict, config: GenerationConfig) -> str:
     return f"""You are generating realistic academic syllabus text for a synthetic training dataset.
 
 GROUND TRUTH DATA (do not modify these assignments):
@@ -64,7 +62,7 @@ def format_due_date(iso_date: str) -> str:
     return f"{dt.month}/{dt.day}"
 
 
-def build_example(document: str, seed: Dict, config: GenerationConfig, index: int) -> Dict:
+def build_example(document: str, seed: dict, config: GenerationConfig, index: int) -> dict:
     """Build a training example in messages format."""
     items = [
         {

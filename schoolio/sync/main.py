@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import argparse
 import json
 import logging
@@ -5,16 +7,17 @@ import sys
 
 from dotenv import load_dotenv
 
-load_dotenv()
-
+from schoolio.schedule_detection import GradedItem
 from schoolio.sync.auth import get_google_services, is_authenticated
 from schoolio.sync.config import SyncConfig
 from schoolio.sync.parser import parse_syllabi
 from schoolio.sync.scraper import scrape_blackboard
 from schoolio.sync.sync_service import SyncService
 
+load_dotenv()
 
-def _setup_logging(verbose: bool):
+
+def _setup_logging(verbose: bool) -> None:
     level = logging.DEBUG if verbose else logging.INFO
     logging.basicConfig(
         level=level,
@@ -23,7 +26,7 @@ def _setup_logging(verbose: bool):
     )
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Schoolio Sync: scrape Blackboard -> parse -> push to Google Calendar & Tasks"
     )
@@ -38,7 +41,8 @@ def main():
         help="Skip PDF parsing; use existing items.json",
     )
     parser.add_argument(
-        "--verbose", "-v",
+        "--verbose",
+        "-v",
         action="store_true",
         help="Enable debug logging",
     )
@@ -74,12 +78,13 @@ def main():
     else:
         import glob
         import os
+
         pdf_paths = glob.glob(os.path.join(config.download_dir, "*.pdf"))
         print(f"\n[1/3] Skipping scrape, using {len(pdf_paths)} existing PDF(s)")
 
     if not args.skip_parse:
         print("\n[2/3] Parsing syllabus PDFs...")
-        items = parse_syllabi(pdf_paths, config)
+        items: list[GradedItem] = parse_syllabi(pdf_paths, config)
         if not items:
             print("  No graded items extracted. Aborting.")
             sys.exit(1)
@@ -92,9 +97,10 @@ def main():
     else:
         items_path = config.download_dir + "/items.json"
         print(f"\n[2/3] Skipping parse, loading items from {items_path}")
-        from schoolio.schedule_detection import GradedItem
+
         with open(items_path) as f:
-            items = [GradedItem(**i) for i in json.load(f)]
+            raw_items = json.load(f)
+        items = [GradedItem(**i) for i in raw_items]
 
     if args.skip_sync:
         print("\n  Skipping sync (--skip-sync). Done.")
@@ -110,14 +116,15 @@ def main():
     semester = args.semester or _detect_semester(items)
     result = sync_service.sync_items(items, semester_label=semester)
 
-    print(f"\n=== Sync complete ===")
+    print("\n=== Sync complete ===")
     print(f"  Calendar events created: {result['calendar_events_created']}")
     print(f"  Tasks created:           {result['tasks_created']}")
     print(f"  Total items processed:   {result['total_items']}")
 
 
-def _detect_semester(items):
+def _detect_semester(_items: list[GradedItem] | None) -> str:
     import datetime
+
     now = datetime.datetime.now()
     year = now.year
     month = now.month

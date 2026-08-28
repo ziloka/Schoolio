@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import argparse
 import json
 import logging
@@ -5,39 +7,50 @@ import os
 import sys
 import time
 
-from dotenv import load_dotenv
 import fitz  # pymupdf
+from dotenv import load_dotenv
 from openai import OpenAI
 
-load_dotenv()
-
 from schoolio.schedule_detection import (
-    find_schedule_pages, extract_schedule_text, save_debug_pages,
-    GradedItem, EXTRACT_TOOL,
+    EXTRACT_TOOL,
+    GradedItem,
+    extract_schedule_text,
+    find_schedule_pages,
+    save_debug_pages,
 )
+
+load_dotenv()
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
 logger = logging.getLogger("syllabus_extract")
 
 
-def setup_debug_logging(out_dir):
+def setup_debug_logging(out_dir: str) -> None:
     handler = logging.FileHandler(os.path.join(out_dir, "debug.log"), mode="w")
     handler.setLevel(logging.DEBUG)
-    handler.setFormatter(logging.Formatter(
-        "%(asctime)s %(levelname)s [%(pdf)s] %(message)s",
-        defaults={"pdf": "global"},
-    ))
+    handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s %(levelname)s [%(pdf)s] %(message)s",
+            defaults={"pdf": "global"},
+        )
+    )
     logger.addHandler(handler)
     logger.setLevel(logging.DEBUG)
 
 
-def pdf_logger(pdf_file):
+def pdf_logger(pdf_file: str) -> logging.LoggerAdapter:
     basename = os.path.splitext(os.path.basename(pdf_file))[0]
     return logging.LoggerAdapter(logger, {"pdf": basename})
 
 
-def process_one_pdf(pdf_file, client, model, debug, out_dir):
+def process_one_pdf(
+    pdf_file: str,
+    client: OpenAI,
+    model: str,
+    debug: bool,
+    out_dir: str,
+) -> tuple[str, int, list[int], list[GradedItem] | None, str | None]:
     log = pdf_logger(pdf_file)
     t_start = time.perf_counter()
     log.info("Processing")
@@ -77,7 +90,7 @@ def process_one_pdf(pdf_file, client, model, debug, out_dir):
     # --- LLM call via OpenAI (function calling) ---
     filename = os.path.basename(pdf_file)
     prompt = (
-        f"You are analyzing a course syllabus/schedule from the file \"{filename}\".\n\n"
+        f'You are analyzing a course syllabus/schedule from the file "{filename}".\n\n'
         "Extract EVERY graded item from this document using the extract_graded_items tool.\n\n"
         "### What to look for:\n"
         "- Assignments, homework, problem sets\n"
@@ -92,7 +105,7 @@ def process_one_pdf(pdf_file, client, model, debug, out_dir):
         "- Include EVERY graded item — do not skip any, even if they seem minor.\n"
         "- If a discussion has multiple posts due on different dates, list each separately.\n"
         "- If an item has no specific due date but a week or month, use the 15th of that month.\n"
-        "- Due dates must be in MM/DD format like \"1/28\" or \"2/4\". Use 'TBD' if unknown.\n"
+        '- Due dates must be in MM/DD format like "1/28" or "2/4". Use \'TBD\' if unknown.\n'
         "- Set the course_code to the course number found in the syllabus header (e.g. 'CMSC331', 'MATH141').\n\n"
         f"### Text:\n{schedule_text}"
     )
@@ -102,13 +115,13 @@ def process_one_pdf(pdf_file, client, model, debug, out_dir):
         response = client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
-            tools=[EXTRACT_TOOL],
+            tools=[EXTRACT_TOOL],  # type: ignore[list-item]
             temperature=0.3,
         )
         choice = response.choices[0]
         if not choice.message.tool_calls:
             raise ValueError("Model did not call extract_graded_items")
-        args = choice.message.tool_calls[0].function.arguments
+        args = choice.message.tool_calls[0].function.arguments  # type: ignore[union-attr]
         parsed = json.loads(args)
         course_code = parsed.get("course_code", "")
         result = []
@@ -117,48 +130,49 @@ def process_one_pdf(pdf_file, client, model, debug, out_dir):
                 item["course_code"] = course_code
             result.append(GradedItem(**item))
         t_llm_done = time.perf_counter()
-        log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
-                  t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
+        log.info(
+            "Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
+            t_pdf_done - t_pdf,
+            t_llm_done - t_llm,
+            t_llm_done - t_start,
+        )
         return pdf_file, total_pages, page_nums, result, None
     except Exception as e:
         t_llm_done = time.perf_counter()
         log.error("LLM call failed: %s", e)
-        log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
-                  t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
+        log.info(
+            "Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
+            t_pdf_done - t_pdf,
+            t_llm_done - t_llm,
+            t_llm_done - t_start,
+        )
         return pdf_file, total_pages, page_nums, None, str(e)
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Extract graded items from course schedule PDFs."
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Extract graded items from course schedule PDFs.")
+    parser.add_argument(
+        "--model",
+        default=os.environ.get("LLM_MODEL", "google/gemini-2.5-flash"),
+        help="Model name (default: $LLM_MODEL or google/gemini-2.5-flash)",
     )
     parser.add_argument(
-        "--model", default=os.environ.get("LLM_MODEL", "google/gemini-2.5-flash"),
-        help="Model name (default: $LLM_MODEL or google/gemini-2.5-flash)"
+        "--base-url",
+        default=os.environ.get("LLM_BASE_URL", DEFAULT_BASE_URL),
+        help=f"OpenAI-compatible API base URL (default: $LLM_BASE_URL or {DEFAULT_BASE_URL})",
+    )
+    parser.add_argument("--api-key", default=os.environ.get("LLM_API_KEY", ""), help="API key (default: $LLM_API_KEY)")
+    parser.add_argument(
+        "--debug", action="store_true", help="Save annotated debug images and log to the output directory"
     )
     parser.add_argument(
-        "--base-url", default=os.environ.get("LLM_BASE_URL", DEFAULT_BASE_URL),
-        help=f"OpenAI-compatible API base URL (default: $LLM_BASE_URL or {DEFAULT_BASE_URL})"
+        "--profile", action="store_true", help="Run with cProfile and save results to out-dir/profile.prof"
     )
     parser.add_argument(
-        "--api-key", default=os.environ.get("LLM_API_KEY", ""),
-        help="API key (default: $LLM_API_KEY)"
+        "--out-dir", default="./out", help="Output directory for JSON results, debug images, and logs (default: ./out)"
     )
     parser.add_argument(
-        "--debug", action="store_true",
-        help="Save annotated debug images and log to the output directory"
-    )
-    parser.add_argument(
-        "--profile", action="store_true",
-        help="Run with cProfile and save results to out-dir/profile.prof"
-    )
-    parser.add_argument(
-        "--out-dir", default="./out",
-        help="Output directory for JSON results, debug images, and logs (default: ./out)"
-    )
-    parser.add_argument(
-        "pdf", nargs="?", default=None,
-        help="Path to a single PDF (default: process all PDFs in input_pdfs/)"
+        "pdf", nargs="?", default=None, help="Path to a single PDF (default: process all PDFs in input_pdfs/)"
     )
     args = parser.parse_args()
 
@@ -177,11 +191,7 @@ def main():
         pdf_files = [args.pdf]
     else:
         input_dir = "./input_pdfs"
-        pdf_files = [
-            os.path.join(input_dir, f)
-            for f in os.listdir(input_dir)
-            if f.lower().endswith(".pdf")
-        ]
+        pdf_files = [os.path.join(input_dir, f) for f in os.listdir(input_dir) if f.lower().endswith(".pdf")]
         if not pdf_files:
             print(f"No PDFs found in {input_dir}")
             return
@@ -190,7 +200,11 @@ def main():
 
     for pdf_file in pdf_files:
         pdf_file, total_pages, page_nums, result, error = process_one_pdf(
-            pdf_file, client, args.model, args.debug, args.out_dir,
+            pdf_file,
+            client,
+            args.model,
+            args.debug,
+            args.out_dir,
         )
 
         print(f"\n{pdf_file}")
@@ -199,6 +213,8 @@ def main():
         if error:
             print(f"  Error: {error}")
             continue
+
+        assert result is not None
 
         basename = os.path.splitext(os.path.basename(pdf_file))[0]
         out_path = os.path.join(args.out_dir, f"{basename}.json")
@@ -211,9 +227,11 @@ def main():
 
 if __name__ == "__main__":
     import sys as _sys
+
     if "--profile" in _sys.argv:
         import cProfile
         import pstats
+
         _sys.argv.remove("--profile")
         profiler = cProfile.Profile()
         profiler.enable()

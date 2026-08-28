@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import logging
 import os
@@ -5,7 +7,9 @@ import os
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
-from googleapiclient.discovery import build
+from googleapiclient.discovery import Resource, build
+
+from schoolio.sync.config import SyncConfig
 
 logger = logging.getLogger("schoolio.sync.auth")
 
@@ -32,22 +36,20 @@ Then re-run this script.
 """
 
 
-def get_google_services(config):
+def get_google_services(config: SyncConfig) -> tuple[Resource, Resource]:
     creds = _load_or_refresh_credentials(config)
     calendar_service = build("calendar", "v3", credentials=creds)
     tasks_service = build("tasks", "v1", credentials=creds)
     return calendar_service, tasks_service
 
 
-def _load_or_refresh_credentials(config):
+def _load_or_refresh_credentials(config: SyncConfig) -> Credentials:
     creds = None
 
     if os.path.exists(config.token_path):
         try:
             with open(config.token_path) as f:
-                creds = Credentials.from_authorized_user_info(
-                    json.load(f), config.google_calendar_scopes
-                )
+                creds = Credentials.from_authorized_user_info(json.load(f), config.google_calendar_scopes)
         except Exception as e:
             logger.warning("Failed to load token.json: %s", e)
 
@@ -63,33 +65,28 @@ def _load_or_refresh_credentials(config):
         abs_path = os.path.abspath(config.credentials_path)
         print(GOOGLE_SETUP_INSTRUCTIONS.format(abs_path))
         raise FileNotFoundError(
-            f"credentials.json not found at {abs_path}. "
-            f"Follow the instructions above to create it."
+            f"credentials.json not found at {abs_path}. Follow the instructions above to create it."
         )
 
-    flow = InstalledAppFlow.from_client_secrets_file(
-        config.credentials_path, config.google_calendar_scopes
-    )
+    flow = InstalledAppFlow.from_client_secrets_file(config.credentials_path, config.google_calendar_scopes)
     creds = flow.run_local_server(port=0)
 
     _save_token(config.token_path, creds)
     return creds
 
 
-def _save_token(token_path, creds):
+def _save_token(token_path: str, creds: Credentials) -> None:
     os.makedirs(os.path.dirname(token_path) or ".", exist_ok=True)
     with open(token_path, "w") as f:
         f.write(creds.to_json())
     logger.info("Credentials saved to %s", token_path)
 
 
-def is_authenticated(config):
+def is_authenticated(config: SyncConfig) -> bool:
     if os.path.exists(config.token_path):
         try:
             with open(config.token_path) as f:
-                creds = Credentials.from_authorized_user_info(
-                    json.load(f), config.google_calendar_scopes
-                )
+                creds = Credentials.from_authorized_user_info(json.load(f), config.google_calendar_scopes)
             return creds.valid or (creds.expired and creds.refresh_token)
         except Exception:
             return False
