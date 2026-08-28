@@ -217,4 +217,8 @@ __marimo__/
 
 # Other project files
 out
+synced_syllabi
+token.json
+credentials.json
+blackboard_state.json
 node_modules

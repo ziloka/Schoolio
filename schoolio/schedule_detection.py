@@ -10,6 +10,7 @@ class GradedItem(BaseModel):
     name: str
     due_date: str  # MM/DD format
     type: str
+    course_code: str = ""
 
 
 class ExtractionResult(BaseModel):
@@ -168,10 +169,14 @@ EXTRACT_TOOL = {
     "type": "function",
     "function": {
         "name": "extract_graded_items",
-        "description": "Extract all graded items from the course schedule text.",
+        "description": "Extract all graded items from the course schedule or syllabus text.",
         "parameters": {
             "type": "object",
             "properties": {
+                "course_code": {
+                    "type": "string",
+                    "description": "Course code/number found in the document (e.g. 'CMSC 331', 'MATH 141', 'STAT 355'). Use the exact course code from the syllabus header.",
+                },
                 "items": {
                     "type": "array",
                     "description": "Every graded item found in the schedule",
@@ -179,14 +184,14 @@ EXTRACT_TOOL = {
                         "type": "object",
                         "properties": {
                             "name": {"type": "string", "description": "Name of the graded item"},
-                            "due_date": {"type": "string", "description": "Due date in MM/DD format, e.g. '1/28' or '2/4'"},
-                            "type": {"type": "string", "description": "Item type: assignment, quiz, exam, lab, project, homework, essay, paper, or discussion"},
+                            "due_date": {"type": "string", "description": "Due date in MM/DD format, e.g. '1/28' or '2/4'. If only a month is given, use the 15th. If no date is found, use 'TBD'."},
+                            "type": {"type": "string", "description": "Item type: assignment, quiz, exam, lab, project, homework, essay, paper, discussion, participation, or other"},
                         },
                         "required": ["name", "due_date", "type"],
                     },
                 },
             },
-            "required": ["items"],
+            "required": ["course_code", "items"],
         },
     },
 }

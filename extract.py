@@ -2,11 +2,12 @@ import argparse
 import json
 import logging
 import os
+import sys
 import time
 
 from dotenv import load_dotenv
 import fitz  # pymupdf
-import ollama
+from openai import OpenAI
 
 load_dotenv()
 
@@ -15,7 +16,7 @@ from schoolio.schedule_detection import (
     GradedItem, EXTRACT_TOOL,
 )
 
-DEFAULT_BASE_URL = "http://host.docker.internal:11434/v1"
+DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
 logger = logging.getLogger("syllabus_extract")
 
@@ -55,38 +56,66 @@ def process_one_pdf(pdf_file, client, model, debug, out_dir):
     if debug:
         save_debug_pages(doc, schedule_pages, pdf_file, output_dir=out_dir)
 
-    if not schedule_pages:
-        log.warning("No schedule pages found")
-        doc.close()
-        log.info("Timing: pdf=%.3fs total=%.3fs (no schedule)", time.perf_counter() - t_pdf, time.perf_counter() - t_start)
-        return pdf_file, total_pages, page_nums, None, "no schedule pages"
+    if schedule_pages:
+        schedule_text = extract_schedule_text(doc, schedule_pages)
+        log.info("Found schedule pages — extracting from those")
+    else:
+        log.info("No schedule pages found — using full document text")
+        full_text = ""
+        for page in doc:
+            full_text += page.get_text() + "\n"
+        schedule_text = full_text.strip()
 
-    schedule_text = extract_schedule_text(doc, schedule_pages)
     doc.close()
     t_pdf_done = time.perf_counter()
     log.info("Timing: pdf_parse=%.3fs", t_pdf_done - t_pdf)
 
-    # --- LLM call via ollama (function calling) ---
+    if not schedule_text:
+        log.warning("No text extracted from PDF")
+        return pdf_file, total_pages, page_nums, None, "no text found"
+
+    # --- LLM call via OpenAI (function calling) ---
+    filename = os.path.basename(pdf_file)
     prompt = (
-        "Extract every graded item from this course schedule using the extract_graded_items tool. "
-        "Include every graded item from every week — do not skip any. "
-        "Due dates must be in MM/DD format like \"1/28\" or \"2/4\".\n\n"
+        f"You are analyzing a course syllabus/schedule from the file \"{filename}\".\n\n"
+        "Extract EVERY graded item from this document using the extract_graded_items tool.\n\n"
+        "### What to look for:\n"
+        "- Assignments, homework, problem sets\n"
+        "- Quizzes, exams, midterms, finals\n"
+        "- Labs, lab reports, lab practicals\n"
+        "- Projects, papers, essays\n"
+        "- Discussion board posts, discussion responses, weekly discussions\n"
+        "- Participation, attendance, in-class activities\n"
+        "- Presentations, group work, peer reviews\n"
+        "- Any other graded activity with a due date or scheduled date\n\n"
+        "### Rules:\n"
+        "- Include EVERY graded item — do not skip any, even if they seem minor.\n"
+        "- If a discussion has multiple posts due on different dates, list each separately.\n"
+        "- If an item has no specific due date but a week or month, use the 15th of that month.\n"
+        "- Due dates must be in MM/DD format like \"1/28\" or \"2/4\". Use 'TBD' if unknown.\n"
+        "- Set the course_code to the course number found in the syllabus header (e.g. 'CMSC331', 'MATH141').\n\n"
         f"### Text:\n{schedule_text}"
     )
 
     t_llm = time.perf_counter()
     try:
-        response = client.chat(
+        response = client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
             tools=[EXTRACT_TOOL],
-            options={"temperature": 0.3},
+            temperature=0.3,
         )
-        tool_calls = response.message.tool_calls or []
-        if not tool_calls:
+        choice = response.choices[0]
+        if not choice.message.tool_calls:
             raise ValueError("Model did not call extract_graded_items")
-        args = tool_calls[0].function.arguments
-        result = [GradedItem(**item) for item in args.get("items", [])]
+        args = choice.message.tool_calls[0].function.arguments
+        parsed = json.loads(args)
+        course_code = parsed.get("course_code", "")
+        result = []
+        for item in parsed.get("items", []):
+            if not item.get("course_code"):
+                item["course_code"] = course_code
+            result.append(GradedItem(**item))
         t_llm_done = time.perf_counter()
         log.info("Timing: pdf_parse=%.3fs llm_call=%.3fs total=%.3fs",
                   t_pdf_done - t_pdf, t_llm_done - t_llm, t_llm_done - t_start)
@@ -104,12 +133,16 @@ def main():
         description="Extract graded items from course schedule PDFs."
     )
     parser.add_argument(
-        "--model", default=os.environ.get("LLM_MODEL", "granite4:350m"),
-        help="Model name (default: $LLM_MODEL or granite4:350m)"
+        "--model", default=os.environ.get("LLM_MODEL", "google/gemini-2.5-flash"),
+        help="Model name (default: $LLM_MODEL or google/gemini-2.5-flash)"
     )
     parser.add_argument(
         "--base-url", default=os.environ.get("LLM_BASE_URL", DEFAULT_BASE_URL),
-        help=f"Ollama host URL (default: $LLM_BASE_URL or {DEFAULT_BASE_URL})"
+        help=f"OpenAI-compatible API base URL (default: $LLM_BASE_URL or {DEFAULT_BASE_URL})"
+    )
+    parser.add_argument(
+        "--api-key", default=os.environ.get("LLM_API_KEY", ""),
+        help="API key (default: $LLM_API_KEY)"
     )
     parser.add_argument(
         "--debug", action="store_true",
@@ -129,12 +162,16 @@ def main():
     )
     args = parser.parse_args()
 
+    if not args.api_key:
+        print("ERROR: LLM_API_KEY is not set. Add it to your .env file or pass --api-key.", file=sys.stderr)
+        sys.exit(1)
+
     os.makedirs(args.out_dir, exist_ok=True)
 
     if args.debug:
         setup_debug_logging(args.out_dir)
 
-    client = ollama.Client(host=args.base_url)
+    client = OpenAI(base_url=args.base_url, api_key=args.api_key)
 
     if args.pdf:
         pdf_files = [args.pdf]
