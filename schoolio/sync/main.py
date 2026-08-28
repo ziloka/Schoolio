@@ -125,9 +125,9 @@ def main() -> None:
     result = sync_service.sync_items(items, semester_label=semester)
 
     print("\n=== Sync complete ===")
-    print(f"  Calendar events created: {result['calendar_events_created']}")
-    print(f"  Tasks created:           {result['tasks_created']}")
-    print(f"  Total items processed:   {result['total_items']}")
+    print(f"  Calendar events: {result['calendar_events']}")
+    print(f"  Tasks:           {result['tasks']}")
+    print(f"  Total items:     {result['total_items']}")
 
 
 def _detect_semester(_items: list[GradedItem] | None) -> str:
