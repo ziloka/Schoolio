@@ -4,7 +4,7 @@ Guidance for AI agents in this repo. `CLAUDE.md` has a longer walkthrough; `scri
 
 ## What this is
 
-Three independent pipelines sharing a small library. **Only the sync pipeline with `--skip-scrape` is fully tested and expected to work.** The other features are proofs-of-concept that may need debugging.
+Four independent pipelines sharing a small library. **Only the sync pipeline with `--skip-scrape` is fully tested and expected to work.** The other features are proofs-of-concept that may need debugging.
 
 - **Online Sync** (`schoolio/sync/`) — **WORKING.** Drop PDFs, XLSX, DOCX, TXT, or CSV files into `synced_syllabi/`, run `uv run python -m schoolio.sync.main --skip-scrape`. Files are **grouped by course code** (inferred from filename or first 500 chars of content). All files in a group are concatenated and sent to the LLM in one call, so syllabus PDFs + weekly programs + xlsx schedules are cross-referenced together. Parses via OpenAI-compatible API, then pushes fixed events to Google Calendar and due dates to Google Tasks. The `--skip-scrape` path is the only well-tested flow.
 - **Extraction** — `extract.py` + `schoolio/schedule_detection.py`: detects schedule pages in syllabus files, an LLM extracts `{name, due_date, type, course_code}` items via function calling, results go to `out/*.json`. Supports PDF, XLSX, DOCX, TXT, CSV. Works but less battle-tested than the sync parser.
@@ -51,6 +51,8 @@ uv run python -m schoolio.sync.main --skip-scrape --aggressive    # second LLM p
 ```
 
 Sync requires `credentials.json` from Google Cloud (Calendar + Tasks APIs enabled). On first run, it starts a local OAuth flow and saves `token.json`. Both files are gitignored.
+
+Calendar events go to a dedicated "Schoolio" calendar (created automatically) instead of your primary calendar — delete it from Google Calendar UI to wipe all events.
 
 ## Conventions that matter
 
