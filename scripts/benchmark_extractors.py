@@ -10,6 +10,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import sys
@@ -17,7 +18,7 @@ import time
 from difflib import SequenceMatcher
 
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import AsyncOpenAI
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, ".."))
@@ -111,14 +112,14 @@ def parse_gt(gt_msg: dict) -> list:
 # ── Test data generation ──
 
 
-def _process_one_pdf(
+async def _process_one_pdf(
     fname: str, pdf_dir: str, base_url: str, api_key: str, model: str
 ) -> dict | None:
     """Process a single PDF and return a test example dict, or None on failure."""
     import fitz
     from schoolio.schedule_detection import find_schedule_pages, extract_schedule_text
 
-    client = OpenAI(base_url=base_url, api_key=api_key)
+    client = AsyncOpenAI(base_url=base_url, api_key=api_key)
     path = os.path.join(pdf_dir, fname)
     doc = fitz.open(path)
     schedule_pages = find_schedule_pages(doc)
@@ -141,7 +142,7 @@ def _process_one_pdf(
         f"### Text:\n{text}"
     )
     try:
-        resp = client.chat.completions.create(
+        resp = await client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
             tools=[EXTRACT_TOOL],
@@ -165,26 +166,18 @@ def _process_one_pdf(
         return None
 
 
-def build_test_set(pdf_dir: str, base_url: str, api_key: str, model: str, pdfs: list[str], workers: int = 4) -> str:
-    """Run API model on PDFs in parallel to generate test_data.jsonl."""
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-
+async def build_test_set(pdf_dir: str, base_url: str, api_key: str, model: str, pdfs: list[str]) -> str:
+    """Run API model on PDFs concurrently to generate test_data.jsonl."""
     out_path = os.path.join(_HERE, "test_data.jsonl")
 
-    futures = []
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for fname in pdfs:
-            future = pool.submit(_process_one_pdf, fname, pdf_dir, base_url, api_key, model)
-            futures.append((fname, future))
-
-        examples = []
-        for fname, future in as_completed(futures):
-            result = future.result()
-            if result is None:
-                print(f"  {fname} ... error or empty")
-            else:
-                examples.append(result)
-                print(f"  {fname} ... {result['items_count']} items")
+    coros = [_process_one_pdf(f, pdf_dir, base_url, api_key, model) for f in pdfs]
+    examples = []
+    for coro in asyncio.as_completed(coros):
+        result = await coro
+        if result is None:
+            continue
+        examples.append(result)
+        print(f"  {result['source_pdf']} ... {result['items_count']} items")
 
     examples.sort(key=lambda ex: ex["source_pdf"])
 
@@ -200,9 +193,9 @@ def build_test_set(pdf_dir: str, base_url: str, api_key: str, model: str, pdfs: 
 # ── Inference ──
 
 
-def run_api_inference(client: OpenAI, model: str, text: str) -> tuple[list, str | None]:
+async def run_api_inference(client: AsyncOpenAI, model: str, text: str) -> tuple[list, str | None]:
     try:
-        resp = client.chat.completions.create(
+        resp = await client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": text}],
             tools=[EXTRACT_TOOL],
@@ -237,7 +230,7 @@ def _fmt_time(t: float) -> str:
 # ── Main ──
 
 
-def main():
+async def main():
     parser = argparse.ArgumentParser(description="Benchmark local extractor vs API-based model")
     parser.add_argument(
         "--test-file",
@@ -256,7 +249,6 @@ def main():
     parser.add_argument("--model", default=os.environ.get("LLM_MODEL", "google/gemini-2.5-flash"), help="API model name")
     parser.add_argument("--base-url", default=os.environ.get("LLM_BASE_URL", DEFAULT_BASE_URL), help="API base URL")
     parser.add_argument("--api-key", default=os.environ.get("LLM_API_KEY", ""), help="API key")
-    parser.add_argument("--workers", type=int, default=4, help="Parallel workers for --build-test-set (default: 4)")
     args = parser.parse_args()
 
     # ── Build test set if requested ──
@@ -269,9 +261,8 @@ def main():
         if not args.api_key:
             print("ERROR: --build-test-set needs --api-key or LLM_API_KEY in .env")
             sys.exit(1)
-        print(f"Building test set from {len(pdfs)} PDFs ({args.workers} workers)...")
-        out = build_test_set(pdf_dir, args.base_url, args.api_key, args.model, pdfs, workers=args.workers)
-        # Use the newly built file
+        print(f"Building test set from {len(pdfs)} PDFs...")
+        out = await build_test_set(pdf_dir, args.base_url, args.api_key, args.model, pdfs)
         args.test_file = out
         args.build_test_set = False
 
@@ -297,12 +288,12 @@ def main():
         extractor.load(model_path)
         print(f"Local model: {extractor.window_size}-token window, {extractor.stride}-token stride")
 
-    client: OpenAI | None = None
+    client: AsyncOpenAI | None = None
     if not args.local_only:
         if not args.api_key:
             print("ERROR: LLM_API_KEY not set. Pass --api-key or set in .env")
             sys.exit(1)
-        client = OpenAI(base_url=args.base_url, api_key=args.api_key)
+        client = AsyncOpenAI(base_url=args.base_url, api_key=args.api_key)
         print(f"API model:  {args.model} @ {args.base_url}")
 
     print()
@@ -310,62 +301,69 @@ def main():
     # ── Run benchmark ──
     local_results: list[dict] = []
     api_results: list[dict] = []
-    local_times: list[float] = []
-    api_times: list[float] = []
+    all_data: list[tuple[str, dict | None, dict | None]] = []
 
-    for i, ex in enumerate(examples):
-        source = ex.get("source_pdf", f"ex_{i + 1}")
-        content = ex["messages"][0]["content"]
-        gt_msg = ex["messages"][1]
+    sem = asyncio.Semaphore(4)
 
-        try:
-            gt_items = parse_gt(gt_msg)
-        except (json.JSONDecodeError, KeyError, IndexError):
-            print(f"  [{source}] Bad ground truth, skipping")
+    async def process_one(ex: dict) -> tuple[str, dict | None, dict | None]:
+        async with sem:
+            source = ex.get("source_pdf", "?")
+            content = ex["messages"][0]["content"]
+            gt_msg = ex["messages"][1]
+            try:
+                gt_items = parse_gt(gt_msg)
+            except (json.JSONDecodeError, KeyError, IndexError):
+                return source, None, None
+
+            local_row = None
+            if extractor is not None:
+                t0 = time.perf_counter()
+                local_items = await asyncio.to_thread(extractor.extract, content)
+                local_time = time.perf_counter() - t0
+                local_row = evaluate_example(local_items, gt_items)
+                local_row["source"] = source
+                local_row["latency"] = local_time
+
+            api_row = None
+            if client is not None:
+                t0 = time.perf_counter()
+                api_items, error = await run_api_inference(client, args.model, content)
+                api_time = time.perf_counter() - t0
+                if error:
+                    api_row = {
+                        "source": source,
+                        "n_gt": len(gt_items),
+                        "n_pred": 0,
+                        "n_matched": 0,
+                        "precision": 0.0,
+                        "recall": 0.0,
+                        "f1": 0.0,
+                        "avg_name_sim": 0.0,
+                        "name_exact_rate": 0.0,
+                        "latency": api_time,
+                        "error": error,
+                    }
+                else:
+                    api_row = evaluate_example(api_items, gt_items)
+                    api_row["source"] = source
+                    api_row["latency"] = api_time
+
+            return source, local_row, api_row
+
+    tasks = [asyncio.create_task(process_one(ex)) for ex in examples]
+    for coro in asyncio.as_completed(tasks):
+        source, local_row, api_row = await coro
+        if source is None:
             continue
 
-        # Local inference
-        local_row = None
-        if extractor is not None:
-            t0 = time.perf_counter()
-            local_items = extractor.extract(content)
-            local_time = time.perf_counter() - t0
-            local_row = evaluate_example(local_items, gt_items)
-            local_row["source"] = source
-            local_row["latency"] = local_time
+        all_data.append((source, local_row, api_row))
+        if local_row is not None:
             local_results.append(local_row)
-            local_times.append(local_time)
-
-        # API inference
-        api_row = None
-        if client is not None:
-            t0 = time.perf_counter()
-            api_items, error = run_api_inference(client, args.model, content)
-            api_time = time.perf_counter() - t0
-            if error:
-                api_row = {
-                    "source": source,
-                    "n_gt": len(gt_items),
-                    "n_pred": 0,
-                    "n_matched": 0,
-                    "precision": 0.0,
-                    "recall": 0.0,
-                    "f1": 0.0,
-                    "avg_name_sim": 0.0,
-                    "name_exact_rate": 0.0,
-                    "latency": api_time,
-                    "error": error,
-                }
-            else:
-                api_row = evaluate_example(api_items, gt_items)
-                api_row["source"] = source
-                api_row["latency"] = api_time
+        if api_row is not None:
             api_results.append(api_row)
-            api_times.append(api_time)
 
-        # Print per-example row
-        local_str = _fmt(local_row) if local_row else "N/A"
-        api_str = _fmt(api_row) if api_row else "N/A"
+        local_str = "ERROR (bad gt)" if local_row is None and extractor else _fmt(local_row) if local_row else "N/A"
+        api_str = "ERROR (bad gt)" if api_row is None and client else _fmt(api_row) if api_row else "N/A"
         local_t = f" {_fmt_time(local_row['latency'])}" if local_row else ""
         api_t = f" {_fmt_time(api_row['latency'])}" if api_row else ""
         print(f"  [{source:22s}]  Local: {local_str:20s}{local_t}  API: {api_str:20s}{api_t}")
@@ -432,4 +430,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

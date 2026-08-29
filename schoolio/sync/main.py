@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import sys
@@ -92,7 +93,7 @@ def main() -> None:
 
     if not args.skip_parse:
         print(f"\n[2/3] Parsing {len(file_paths)} file(s)...")
-        items: list[GradedItem] = parse_syllabi(file_paths, config, aggressive=args.aggressive)
+        items: list[GradedItem] = asyncio.run(parse_syllabi(file_paths, config, aggressive=args.aggressive))
         if not items:
             print("  No graded items extracted. Aborting.")
             sys.exit(1)

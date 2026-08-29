@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
@@ -8,7 +9,7 @@ import os
 import re
 
 import fitz
-from openai import OpenAI
+from openai import AsyncOpenAI
 
 from schoolio.schedule_detection import (
     EXTRACT_TOOL,
@@ -186,13 +187,13 @@ def _build_group_prompt(
     return prompt
 
 
-def _call_llm_extract(
-    client: OpenAI,
+async def _call_llm_extract(
+    client: AsyncOpenAI,
     model: str,
     prompt: str,
     inferred_code: str,
 ) -> list[GradedItem]:
-    response = client.chat.completions.create(
+    response = await client.chat.completions.create(
         model=model,
         messages=[{"role": "user", "content": prompt}],
         tools=[EXTRACT_TOOL],
@@ -215,8 +216,8 @@ def _call_llm_extract(
     return items
 
 
-def _aggressive_second_pass(
-    client: OpenAI,
+async def _aggressive_second_pass(
+    client: AsyncOpenAI,
     model: str,
     original_prompt: str,
     original_items: list[GradedItem],
@@ -236,71 +237,71 @@ def _aggressive_second_pass(
         "Return ONLY the items that were NOT in the first extraction — do NOT return duplicates.\n"
         "If nothing was missed, return an empty items list."
     )
-    new_items = _call_llm_extract(client, model, second_prompt, "")
+    new_items = await _call_llm_extract(client, model, second_prompt, "")
     return new_items
 
 
-def parse_syllabi(
+async def parse_syllabi(
     file_paths: list[str],
     config: SyncConfig,
     aggressive: bool = False,
     max_workers: int = 4,
 ) -> list[GradedItem]:
-    client = OpenAI(base_url=config.llm_base_url, api_key=config.llm_api_key)
+    client = AsyncOpenAI(base_url=config.llm_base_url, api_key=config.llm_api_key)
     all_items: list[GradedItem] = []
 
     groups = _group_files_by_course(file_paths)
     logger.info("Grouped %d file(s) into %d course group(s)", len(file_paths), len(groups))
 
-    def process_group(group_code: str, grouped_paths: list[str]) -> list[GradedItem]:
-        label = group_code if group_code != "__ungrouped__" else "ungrouped"
-        logger.info("Processing group: %s (%d file(s))", label, len(grouped_paths))
+    sem = asyncio.Semaphore(max_workers)
 
-        file_texts = []
-        for path in grouped_paths:
-            text = _read_file_text(path)
-            if text.strip():
-                file_texts.append(text)
-            else:
-                logger.warning("  No text extracted from %s, skipping", os.path.basename(path))
+    async def process_group(group_code: str, grouped_paths: list[str]) -> list[GradedItem]:
+        async with sem:
+            label = group_code if group_code != "__ungrouped__" else "ungrouped"
+            logger.info("Processing group: %s (%d file(s))", label, len(grouped_paths))
 
-        if not file_texts:
-            logger.warning("  No usable text in group %s", label)
-            return []
+            file_texts = []
+            for path in grouped_paths:
+                text = _read_file_text(path)
+                if text.strip():
+                    file_texts.append(text)
+                else:
+                    logger.warning("  No text extracted from %s, skipping", os.path.basename(path))
 
-        inferred_code = (
-            group_code
-            if group_code != "__ungrouped__"
-            else _infer_course_code_from_text(file_texts[0])
-        )
+            if not file_texts:
+                logger.warning("  No usable text in group %s", label)
+                return []
 
-        prompt = _build_group_prompt(group_code, grouped_paths, file_texts)
-        try:
-            items = _call_llm_extract(client, config.llm_model, prompt, inferred_code)
-            logger.info("  Extracted %d item(s) from group %s", len(items), label)
+            inferred_code = (
+                group_code
+                if group_code != "__ungrouped__"
+                else _infer_course_code_from_text(file_texts[0])
+            )
 
-            if aggressive and items:
-                extra = _aggressive_second_pass(client, config.llm_model, prompt, items)
-                if extra:
-                    logger.info("  Second pass found %d additional item(s)", len(extra))
-                    items.extend(extra)
+            prompt = _build_group_prompt(group_code, grouped_paths, file_texts)
+            try:
+                items = await _call_llm_extract(client, config.llm_model, prompt, inferred_code)
+                logger.info("  Extracted %d item(s) from group %s", len(items), label)
 
-            if not items:
-                logger.warning("  No graded items found for group %s — LLM may have missed them", label)
-            return items
-        except Exception as e:
-            logger.warning("  Failed to parse group %s: %s", label, e)
-            return []
+                if aggressive and items:
+                    extra = await _aggressive_second_pass(client, config.llm_model, prompt, items)
+                    if extra:
+                        logger.info("  Second pass found %d additional item(s)", len(extra))
+                        items.extend(extra)
 
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+                if not items:
+                    logger.warning("  No graded items found for group %s — LLM may have missed them", label)
+                return items
+            except Exception as e:
+                logger.warning("  Failed to parse group %s: %s", label, e)
+                return []
 
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = {
-            pool.submit(process_group, code, paths): code
-            for code, paths in groups.items()
-        }
-        for future in as_completed(futures):
-            all_items.extend(future.result())
+    results = await asyncio.gather(
+        *[process_group(code, paths) for code, paths in groups.items()],
+        return_exceptions=False,
+    )
+    for result in results:
+        all_items.extend(result)
 
     return all_items
 

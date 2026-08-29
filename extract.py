@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import os
@@ -10,7 +11,7 @@ from typing import Any
 
 import fitz  # pymupdf
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import AsyncOpenAI
 
 from schoolio.schedule_detection import (
     EXTRACT_TOOL,
@@ -70,9 +71,9 @@ def _get_pdf_metadata(
     return total_pages, page_nums, text.strip()
 
 
-def process_one_file(
+async def process_one_file(
     file_path: str,
-    client: OpenAI,
+    client: AsyncOpenAI,
     model: str,
     debug: bool,
     out_dir: str,
@@ -122,7 +123,7 @@ def process_one_file(
 
     t_llm = time.perf_counter()
     try:
-        response = client.chat.completions.create(
+        response = await client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
             tools=[EXTRACT_TOOL],
@@ -159,7 +160,7 @@ def process_one_file(
         return file_path, total_pages, page_nums, None, str(e)
 
 
-def process_one_file_local(
+async def process_one_file_local(
     file_path: str,
     extractor: Any,
     debug: bool,
@@ -182,7 +183,7 @@ def process_one_file_local(
 
     t_model = time.perf_counter()
     try:
-        result = extractor.extract(file_text)
+        result = await asyncio.to_thread(extractor.extract, file_text)
     except Exception as e:
         return file_path, total_pages, page_nums, None, f"local model failed: {e}"
     t_done = time.perf_counter()
@@ -207,7 +208,7 @@ def _find_files(input_dir: str) -> list[str]:
     return files
 
 
-def main() -> None:
+async def main() -> None:
     parser = argparse.ArgumentParser(
         description="Extract graded items from course syllabus/schedule files (PDF, XLSX, DOCX, TXT, CSV)."
     )
@@ -227,13 +228,13 @@ def main() -> None:
         "--debug", action="store_true", help="Save annotated debug images and log to the output directory"
     )
     parser.add_argument(
-        "--profile", action="store_true", help="Run with cProfile and save results to out-dir/profile.prof"
-    )
-    parser.add_argument(
         "--out-dir", default="./out", help="Output directory for JSON results, debug images, and logs (default: ./out)"
     )
     parser.add_argument(
         "file", nargs="?", default=None, help="Path to a single file (default: process all files in input_pdfs/)"
+    )
+    parser.add_argument(
+        "--max-workers", type=int, default=4, help="Max concurrent API calls (default: 4)"
     )
     args = parser.parse_args()
 
@@ -242,6 +243,8 @@ def main() -> None:
     if args.debug:
         setup_debug_logging(args.out_dir)
 
+    client: AsyncOpenAI | None = None
+    extractor: Any = None
     if args.local:
         try:
             from schoolio.local_extractor import LocalExtractor
@@ -262,7 +265,7 @@ def main() -> None:
         if not args.api_key:
             print("ERROR: LLM_API_KEY is not set. Add it to your .env file or pass --api-key.", file=sys.stderr)
             sys.exit(1)
-        client = OpenAI(base_url=args.base_url, api_key=args.api_key)
+        client = AsyncOpenAI(base_url=args.base_url, api_key=args.api_key)
 
     if args.file:
         file_paths = [args.file]
@@ -275,63 +278,41 @@ def main() -> None:
 
     print(f"Processing {len(file_paths)} file(s)...")
 
-    for file_path in file_paths:
-        if args.local:
-            file_path, total_pages, page_nums, result, error = process_one_file_local(
-                file_path, extractor, args.debug, args.out_dir
-            )
-        else:
-            file_path, total_pages, page_nums, result, error = process_one_file(
-                file_path,
-                client,
-                args.model,
-                args.debug,
-                args.out_dir,
-            )
+    sem = asyncio.Semaphore(args.max_workers)
 
-        print(f"\n{file_path}")
-        if total_pages > 0:
-            print(f"  {total_pages} pages total, schedule pages: {page_nums}")
-        else:
-            print("  (non-PDF file)")
+    async def process_one(file_path: str) -> None:
+        async with sem:
+            if args.local:
+                fp, total_pages, page_nums, result, error = await process_one_file_local(
+                    file_path, extractor, args.debug, args.out_dir
+                )
+            else:
+                fp, total_pages, page_nums, result, error = await process_one_file(
+                    file_path, client, args.model, args.debug, args.out_dir
+                )
 
-        if error:
-            print(f"  Error: {error}")
-            continue
+            print(f"\n{fp}")
+            if total_pages > 0:
+                print(f"  {total_pages} pages total, schedule pages: {page_nums}")
+            else:
+                print("  (non-PDF file)")
 
-        assert result is not None
+            if error:
+                print(f"  Error: {error}")
+                return
 
-        basename = os.path.splitext(os.path.basename(file_path))[0]
-        out_path = os.path.join(args.out_dir, f"{basename}.json")
-        with open(out_path, "w", encoding="utf-8") as f:
-            json.dump([item.model_dump() for item in result], f, indent=2)
-        print(f"  -> {out_path} ({len(result)} items)")
+            assert result is not None
+            basename = os.path.splitext(os.path.basename(fp))[0]
+            out_path = os.path.join(args.out_dir, f"{basename}.json")
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump([item.model_dump() for item in result], f, indent=2)
+            print(f"  -> {out_path} ({len(result)} items)")
+
+    tasks = [asyncio.create_task(process_one(fp)) for fp in file_paths]
+    await asyncio.gather(*tasks)
 
     print("\nDone.")
 
 
 if __name__ == "__main__":
-    import sys as _sys
-
-    if "--profile" in _sys.argv:
-        import cProfile
-        import pstats
-
-        _sys.argv.remove("--profile")
-        profiler = cProfile.Profile()
-        profiler.enable()
-        main()
-        profiler.disable()
-        out_dir = "./out"
-        for i, arg in enumerate(_sys.argv):
-            if arg == "--out-dir" and i + 1 < len(_sys.argv):
-                out_dir = _sys.argv[i + 1]
-        prof_path = os.path.join(out_dir, "profile.prof")
-        profiler.dump_stats(prof_path)
-        print(f"\nProfile saved to {prof_path}")
-        print("\nTop 20 by cumulative time:")
-        stats = pstats.Stats(profiler)
-        stats.sort_stats("cumulative")
-        stats.print_stats(20)
-    else:
-        main()
+    asyncio.run(main())
