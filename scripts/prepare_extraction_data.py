@@ -22,6 +22,8 @@ import numpy as np
 import tiktoken
 from dotenv import load_dotenv
 
+from schoolio.schedule_detection import ExtractionResult, GradedItem
+
 
 def find_due_date_in_text(text: str, due_date: str) -> tuple[int, int] | None:
     """Find a due_date string in text, return (start, end) character positions.
@@ -110,7 +112,7 @@ def find_name_in_text(text: str, name: str) -> tuple[int, int] | None:
 def label_tokens(
     tokens: list[int],
     token_spans: list[tuple[int, int]],
-    assignments: list[dict],
+    assignments: list[GradedItem],
     text: str,
 ) -> np.ndarray:
     """Create binary labels for each token: 1 = part of an assignment.
@@ -121,8 +123,8 @@ def label_tokens(
     labels = np.zeros(len(tokens), dtype=np.float32)
 
     for a in assignments:
-        name = a.get("name", "")
-        due_date = a.get("due_date", "")
+        name = a.name
+        due_date = a.due_date
 
         for search_str in [name, due_date]:
             if not search_str or search_str == "TBD":
@@ -178,7 +180,7 @@ def process_example(example: dict, tokenizer: tiktoken.Encoding, max_seq_len: in
             args = json.loads(args)
         except json.JSONDecodeError:
             return None
-    items = args.get("items", [])
+    items = ExtractionResult.model_validate(args).items
     if not items:
         return None
 
@@ -207,7 +209,7 @@ def process_example(example: dict, tokenizer: tiktoken.Encoding, max_seq_len: in
     }
 
 
-def augment_text(text: str, assignments: list[dict]) -> str:
+def augment_text(text: str, assignments: list[GradedItem]) -> str:
     """Apply random augmentations to syllabus text to create variety.
 
     All transformations are programmatic — no API calls needed.
@@ -280,7 +282,7 @@ def augment_example(example: dict, tokenizer: tiktoken.Encoding, max_seq_len: in
             args = json.loads(args)
         except json.JSONDecodeError:
             return None
-    items = args.get("items", [])
+    items = ExtractionResult.model_validate(args).items
     if not items:
         return None
 
@@ -378,15 +380,15 @@ def distill_from_api(
             response = client.chat.completions.create(
                 model=model,
                 messages=[{"role": "user", "content": prompt}],
-                tools=[EXTRACT_TOOL],
+                tools=[EXTRACT_TOOL],  # type: ignore[list-item]
                 temperature=0.1,
             )
             choice = response.choices[0]
             if not choice.message.tool_calls:
                 print(f"  {fname}: no tool call")
                 return None
-            args = json.loads(choice.message.tool_calls[0].function.arguments)
-            items = args.get("items", [])
+            args = json.loads(choice.message.tool_calls[0].function.arguments)  # type: ignore[union-attr]
+            items = ExtractionResult.model_validate(args).items
             if not items:
                 print(f"  {fname}: 0 items")
                 return None
@@ -427,7 +429,7 @@ def distill_from_api(
     return tokens_list, labels_list
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Prepare training data for TinyGrad local extractor")
     parser.add_argument("--input", default="data/synthetic_data.jsonl", help="Input .jsonl file from datagen")
     parser.add_argument("--output", default="data/training/", help="Output directory for .npy files")
@@ -508,3 +510,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import datetime
 import logging
-from typing import Any
 
 from googleapiclient.discovery import Resource
 from googleapiclient.errors import HttpError
 
 from schoolio.schedule_detection import GradedItem
 from schoolio.sync.config import SyncConfig
+from schoolio.sync.models import CalendarEventBody, CalendarEventTime, SyncCounts, SyncResult, TaskBody
 from schoolio.sync.parser import classify_item_type
 
 logger = logging.getLogger("schoolio.sync.sync_service")
@@ -32,7 +32,7 @@ class SyncService:
                 for cal in result.get("items", []):
                     if cal["summary"] == CALENDAR_NAME:
                         logger.info("Using existing Schoolio calendar: %s", cal["id"])
-                        return cal["id"]
+                        return str(cal["id"])
                 page_token = result.get("nextPageToken")
                 if not page_token:
                     break
@@ -40,12 +40,12 @@ class SyncService:
                 body={"summary": CALENDAR_NAME, "description": CALENDAR_DESCRIPTION}
             ).execute()
             logger.info("Created Schoolio calendar: %s", new_cal["id"])
-            return new_cal["id"]
+            return str(new_cal["id"])
         except HttpError as e:
             logger.warning("Failed to find/create Schoolio calendar, falling back to primary: %s", e)
             return self.config.google_calendar_id
 
-    def sync_items(self, items: list[GradedItem], semester_label: str = "Current Semester") -> dict[str, Any]:
+    def sync_items(self, items: list[GradedItem], semester_label: str = "Current Semester") -> SyncResult:
         calendar_events = []
         task_items = []
 
@@ -59,11 +59,11 @@ class SyncService:
         cal_result = self._push_calendar_events(calendar_events, semester_label)
         tasks_result = self._push_task_list(task_items, semester_label)
 
-        return {
-            "calendar_events": cal_result,
-            "tasks": tasks_result,
-            "total_items": len(items),
-        }
+        return SyncResult(
+            calendar_events=cal_result,
+            tasks=tasks_result,
+            total_items=len(items),
+        )
 
     def _list_all_events(self) -> dict[str, dict]:
         """Fetch all events from the Schoolio calendar, return {summary: event_body}."""
@@ -88,7 +88,7 @@ class SyncService:
                 break
         return existing
 
-    def _push_calendar_events(self, items: list[GradedItem], semester_label: str) -> dict[str, int]:
+    def _push_calendar_events(self, items: list[GradedItem], semester_label: str) -> SyncCounts:
         existing = self._list_all_events()
         new_titles: set[str] = set()
         created = 0
@@ -97,12 +97,12 @@ class SyncService:
 
         for item in items:
             event_body = self._build_event(item, semester_label)
-            title = event_body["summary"]
+            title = event_body.summary
             new_titles.add(title)
 
             if title in existing:
                 old_start = existing[title].get("start", {}).get("dateTime", "")
-                new_start = event_body["start"]["dateTime"]
+                new_start = event_body.start.dateTime
                 if old_start == new_start:
                     skipped += 1
                     continue
@@ -110,7 +110,7 @@ class SyncService:
                     self.calendar.events().update(
                         calendarId=self.calendar_id,
                         eventId=existing[title]["id"],
-                        body=event_body,
+                        body=event_body.model_dump(),
                     ).execute()
                     updated += 1
                     logger.info("Calendar event updated: %s", title)
@@ -118,7 +118,9 @@ class SyncService:
                     logger.warning("Failed to update calendar event %s: %s", title, e)
             else:
                 try:
-                    self.calendar.events().insert(calendarId=self.calendar_id, body=event_body).execute()
+                    self.calendar.events().insert(
+                        calendarId=self.calendar_id, body=event_body.model_dump()
+                    ).execute()
                     created += 1
                     logger.info("Calendar event created: %s", title)
                 except HttpError as e:
@@ -137,24 +139,23 @@ class SyncService:
                 except HttpError as e:
                     logger.warning("Failed to delete calendar event %s: %s", title, e)
 
-        return {"created": created, "updated": updated, "deleted": deleted, "skipped": skipped}
+        return SyncCounts(created=created, updated=updated, deleted=deleted, skipped=skipped)
 
-    def _build_event(self, item: GradedItem, semester_label: str) -> dict:
+    def _build_event(self, item: GradedItem, semester_label: str) -> CalendarEventBody:
         start_dt = self._parse_due_date(item.due_date)
         end_dt = start_dt + datetime.timedelta(hours=1)
         prefix = f"[{item.course_code}] " if item.course_code else ""
-        return {
-            "summary": f"{prefix}{item.name} ({item.type})",
-            "description": f"Course: {item.course_code or 'N/A'}\nItem: {item.name}\nType: {item.type}\nSemester: {semester_label}",
-            "start": {
-                "dateTime": start_dt.isoformat(),
-                "timeZone": "America/New_York",
-            },
-            "end": {
-                "dateTime": end_dt.isoformat(),
-                "timeZone": "America/New_York",
-            },
-        }
+        return CalendarEventBody(
+            summary=f"{prefix}{item.name} ({item.type})",
+            description=(
+                f"Course: {item.course_code or 'N/A'}\n"
+                f"Item: {item.name}\n"
+                f"Type: {item.type}\n"
+                f"Semester: {semester_label}"
+            ),
+            start=CalendarEventTime(dateTime=start_dt.isoformat(), timeZone="America/New_York"),
+            end=CalendarEventTime(dateTime=end_dt.isoformat(), timeZone="America/New_York"),
+        )
 
     def _list_all_tasks(self, tasklist_id: str) -> dict[str, dict]:
         """Fetch all tasks from a task list, return {title: task_body}."""
@@ -178,7 +179,7 @@ class SyncService:
                 break
         return existing
 
-    def _push_task_list(self, items: list[GradedItem], semester_label: str) -> dict[str, int]:
+    def _push_task_list(self, items: list[GradedItem], semester_label: str) -> SyncCounts:
         tasklist_title = f"Schoolio: {semester_label}"
         tasklist_id = self._ensure_tasklist(tasklist_title)
 
@@ -190,12 +191,12 @@ class SyncService:
 
         for item in items:
             task_body = self._build_task(item)
-            title = task_body["title"]
+            title = task_body.title
             new_titles.add(title)
 
             if title in existing:
                 old_due = existing[title].get("due", "")
-                new_due = task_body.get("due", "")
+                new_due = task_body.due
                 if old_due == new_due:
                     skipped += 1
                     continue
@@ -203,7 +204,7 @@ class SyncService:
                     self.tasks.tasks().update(
                         tasklist=tasklist_id,
                         task=existing[title]["id"],
-                        body=task_body,
+                        body=task_body.model_dump(),
                     ).execute()
                     updated += 1
                     logger.info("Task updated: %s", title)
@@ -211,7 +212,9 @@ class SyncService:
                     logger.warning("Failed to update task %s: %s", title, e)
             else:
                 try:
-                    self.tasks.tasks().insert(tasklist=tasklist_id, body=task_body).execute()
+                    self.tasks.tasks().insert(
+                        tasklist=tasklist_id, body=task_body.model_dump()
+                    ).execute()
                     created += 1
                     logger.info("Task created: %s", title)
                 except HttpError as e:
@@ -227,16 +230,16 @@ class SyncService:
                 except HttpError as e:
                     logger.warning("Failed to delete task %s: %s", title, e)
 
-        return {"created": created, "updated": updated, "deleted": deleted, "skipped": skipped}
+        return SyncCounts(created=created, updated=updated, deleted=deleted, skipped=skipped)
 
-    def _build_task(self, item: GradedItem) -> dict:
+    def _build_task(self, item: GradedItem) -> TaskBody:
         due = self._parse_due_date(item.due_date)
         prefix = f"{item.course_code} - " if item.course_code else ""
-        return {
-            "title": f"{prefix}{item.name}",
-            "notes": f"Type: {item.type}",
-            "due": due.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-        }
+        return TaskBody(
+            title=f"{prefix}{item.name}",
+            notes=f"Type: {item.type}",
+            due=due.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+        )
 
     def _ensure_tasklist(self, title: str) -> str:
         page_token = None
@@ -244,13 +247,13 @@ class SyncService:
             result = self.tasks.tasklists().list(pageToken=page_token).execute()
             for tl in result.get("items", []):
                 if tl["title"] == title:
-                    return tl["id"]
+                    return str(tl["id"])
             page_token = result.get("nextPageToken")
             if not page_token:
                 break
         created = self.tasks.tasklists().insert(body={"title": title}).execute()
         logger.info("Created task list: %s", title)
-        return created["id"]
+        return str(created["id"])
 
     def _parse_due_date(self, due_date_str: str) -> datetime.datetime:
         today = datetime.date.today()

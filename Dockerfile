@@ -1,5 +1,5 @@
 # No system CUDA needed — PyTorch bundles its own CUDA runtime.
-FROM python:3.10-slim
+FROM python:3.14.7-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 

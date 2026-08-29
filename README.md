@@ -134,6 +134,36 @@ uv run python -m schoolio.sync.main --semester "Fall 2026"  # override auto-dete
 | `--verbose` / `-v` | Enable debug logging |
 | `--semester` | Override semester label (e.g. `"Spring 2026"`) |
 
+## Benchmarking
+
+Measure extraction quality against a held-out test set. Two scripts available:
+
+**`scripts/benchmark_extractors.py`** — compares the local TinyGrad model vs the API-based extractor side-by-side.
+
+```bash
+# Build a test set from input_pdfs/ (needs LLM_API_KEY)
+uv run python scripts/benchmark_extractors.py --build-test-set
+
+# Run both extractors
+uv run python scripts/benchmark_extractors.py
+
+# Run only one side
+uv run python scripts/benchmark_extractors.py --local-only
+uv run python scripts/benchmark_extractors.py --api-only
+
+# Verbose output with missed/extra items
+uv run python scripts/benchmark_extractors.py --verbose --output results.json
+```
+
+**`scripts/evaluate.py`** — evaluates an Ollama-hosted model (e.g. a fine-tuned Granite 4.0).
+
+```bash
+python scripts/evaluate.py --model syllabus-extractor
+python scripts/evaluate.py --model granite4:350m --verbose
+```
+
+Creates `scripts/test_data.jsonl` via `--build-test-set` or `python scripts/split_data.py`.
+
 ## How it works
 
 1. **Schedule detection** (`schoolio/schedule_detection.py`) — Scans PDF pages for schedule keywords ("schedule", "course calendar", etc.) combined with date patterns. Finds all continuous runs of schedule pages and picks the run with the most dates. Falls back to full document text if no schedule pages are found.

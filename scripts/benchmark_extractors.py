@@ -15,7 +15,7 @@ import json
 import os
 import sys
 import time
-from difflib import SequenceMatcher
+from typing import Any
 
 from dotenv import load_dotenv
 from openai import AsyncOpenAI
@@ -23,90 +23,36 @@ from openai import AsyncOpenAI
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, ".."))
 
-from schoolio.schedule_detection import EXTRACT_TOOL, GradedItem
-from schoolio.local_extractor import LocalExtractor
+from schoolio.local_extractor import LocalExtractor  # noqa: E402
+from schoolio.models import EvalResult, InferenceResult, evaluate_example  # noqa: E402
+from schoolio.schedule_detection import (  # noqa: E402
+    EXTRACT_TOOL,
+    ExtractionResult,
+    GradedItem,
+)
 
 load_dotenv(os.path.join(_HERE, "..", ".env"))
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
-# ── Matching helpers (pure logic, moved inline from evaluate.py) ──
+# ── Matching helpers (imported from schoolio.models) ──
 
 
-def _normalize_date(d: str) -> str:
-    parts = d.strip().replace("-", "/").split("/")
-    if len(parts) >= 2:
-        try:
-            return f"{int(parts[0])}/{int(parts[1])}"
-        except ValueError:
-            pass
-    return d.strip().lower()
-
-
-def _name_sim(a: str, b: str) -> float:
-    return SequenceMatcher(None, a.lower().strip(), b.lower().strip()).ratio()
-
-
-def _item_key(item: dict | GradedItem):
-    d = item.due_date if isinstance(item, GradedItem) else item.get("due_date", "")
-    t = item.type if isinstance(item, GradedItem) else item.get("type", "")
-    return (_normalize_date(d), t.lower().strip())
-
-
-def match_items(predicted: list, ground_truth: list):
-    gt_remaining = list(ground_truth)
-    matched = []
-    extra = []
-    for pred in predicted:
-        key = _item_key(pred)
-        idx = next((i for i, g in enumerate(gt_remaining) if _item_key(g) == key), None)
-        if idx is not None:
-            matched.append((pred, gt_remaining.pop(idx)))
-        else:
-            extra.append(pred)
-    return matched, extra, gt_remaining
-
-
-def evaluate_example(predicted: list, ground_truth: list) -> dict:
-    matched, extra, missed = match_items(predicted, ground_truth)
-    n_pred = len(predicted)
-    n_gt = len(ground_truth)
-    n_matched = len(matched)
-    precision = n_matched / n_pred if n_pred else 0.0
-    recall = n_matched / n_gt if n_gt else 1.0
-    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
-    name_sims = [_name_sim(p.get("name", ""), g.get("name", "")) for p, g in matched]
-    avg_name_sim = sum(name_sims) / len(name_sims) if name_sims else 0.0
-    name_exact = sum(1 for s in name_sims if s >= 0.95) / len(name_sims) if name_sims else 0.0
-    return {
-        "n_gt": n_gt,
-        "n_pred": n_pred,
-        "n_matched": n_matched,
-        "precision": precision,
-        "recall": recall,
-        "f1": f1,
-        "avg_name_sim": avg_name_sim,
-        "name_exact_rate": name_exact,
-        "missed_names": [g.get("name", "?") for g in missed],
-        "extra_names": [p.get("name", "?") for p in extra],
-    }
-
-
-def parse_gt(gt_msg: dict) -> list:
+def parse_gt(gt_msg: dict) -> list[GradedItem]:
     """Parse ground truth items from an assistant message dict.
     Handles both tool_calls and raw JSON content formats."""
     if gt_msg.get("tool_calls"):
         args = gt_msg["tool_calls"][0]["function"]["arguments"]
         if isinstance(args, str):
             args = json.loads(args)
-        return args.get("items", [])
+        return ExtractionResult.model_validate(args).items
     content = gt_msg.get("content", "")
     raw = json.loads(content)
     if isinstance(raw, list):
-        return raw
+        return [GradedItem(**item) for item in raw]
     if isinstance(raw, dict) and "items" in raw:
-        return raw["items"]
-    return [raw]
+        return ExtractionResult.model_validate(raw).items
+    return [GradedItem(**raw)]
 
 
 # ── Test data generation ──
@@ -117,16 +63,14 @@ async def _process_one_pdf(
 ) -> dict | None:
     """Process a single PDF and return a test example dict, or None on failure."""
     import fitz
-    from schoolio.schedule_detection import find_schedule_pages, extract_schedule_text
+
+    from schoolio.schedule_detection import extract_schedule_text, find_schedule_pages
 
     client = AsyncOpenAI(base_url=base_url, api_key=api_key)
     path = os.path.join(pdf_dir, fname)
     doc = fitz.open(path)
     schedule_pages = find_schedule_pages(doc)
-    if schedule_pages:
-        text = extract_schedule_text(doc, schedule_pages)
-    else:
-        text = "".join(page.get_text() for page in doc)
+    text = extract_schedule_text(doc, schedule_pages) if schedule_pages else "".join(page.get_text() for page in doc)
     doc.close()
 
     if not text.strip():
@@ -145,14 +89,14 @@ async def _process_one_pdf(
         resp = await client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
-            tools=[EXTRACT_TOOL],
+            tools=[EXTRACT_TOOL],  # type: ignore[list-item]
             temperature=0,
         )
         choice = resp.choices[0]
         if not choice.message.tool_calls:
             return None
         items_count = len(
-            json.loads(choice.message.tool_calls[0].function.arguments).get("items", [])
+            json.loads(choice.message.tool_calls[0].function.arguments).get("items", [])  # type: ignore[union-attr]
         )
         return {
             "source_pdf": fname,
@@ -193,32 +137,34 @@ async def build_test_set(pdf_dir: str, base_url: str, api_key: str, model: str, 
 # ── Inference ──
 
 
-async def run_api_inference(client: AsyncOpenAI, model: str, text: str) -> tuple[list, str | None]:
+async def run_api_inference(client: AsyncOpenAI, model: str, text: str) -> InferenceResult:
     try:
         resp = await client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": text}],
-            tools=[EXTRACT_TOOL],
+            tools=[EXTRACT_TOOL],  # type: ignore[list-item]
             temperature=0,
         )
         choice = resp.choices[0]
         if not choice.message.tool_calls:
-            return [], "Model did not call extract_graded_items"
-        args = choice.message.tool_calls[0].function.arguments
+            return InferenceResult(items=[], error="Model did not call extract_graded_items")
+        args = choice.message.tool_calls[0].function.arguments  # type: ignore[union-attr]
         if isinstance(args, str):
             args = json.loads(args)
-        return args.get("items", []), None
+        return InferenceResult(items=ExtractionResult.model_validate(args).items)
     except Exception as e:
-        return [], str(e)
+        return InferenceResult(items=[], error=str(e))
 
 
 # ── Output helpers ──
 
 
-def _fmt(r: dict) -> str:
-    if r.get("error"):
-        return f"ERROR ({r['error'][:20]})"
-    return f"{r['precision']:.2f}/{r['recall']:.2f}/{r['f1']:.2f}"
+def _fmt(r: EvalResult | None) -> str:
+    if r is None:
+        return "N/A"
+    if r.error:
+        return f"ERROR ({r.error[:20]})"
+    return f"{r.precision:.2f}/{r.recall:.2f}/{r.f1:.2f}"
 
 
 def _fmt_time(t: float) -> str:
@@ -230,7 +176,7 @@ def _fmt_time(t: float) -> str:
 # ── Main ──
 
 
-async def main():
+async def main() -> None:
     parser = argparse.ArgumentParser(description="Benchmark local extractor vs API-based model")
     parser.add_argument(
         "--test-file",
@@ -262,8 +208,8 @@ async def main():
             print("ERROR: --build-test-set needs --api-key or LLM_API_KEY in .env")
             sys.exit(1)
         print(f"Building test set from {len(pdfs)} PDFs...")
-        out = await build_test_set(pdf_dir, args.base_url, args.api_key, args.model, pdfs)
-        args.test_file = out
+        out_path = await build_test_set(pdf_dir, args.base_url, args.api_key, args.model, pdfs)
+        args.test_file = out_path
         args.build_test_set = False
 
     # ── Verify test file ──
@@ -299,13 +245,12 @@ async def main():
     print()
 
     # ── Run benchmark ──
-    local_results: list[dict] = []
-    api_results: list[dict] = []
-    all_data: list[tuple[str, dict | None, dict | None]] = []
+    local_results: list[EvalResult] = []
+    api_results: list[EvalResult] = []
 
     sem = asyncio.Semaphore(4)
 
-    async def process_one(ex: dict) -> tuple[str, dict | None, dict | None]:
+    async def process_one(ex: dict) -> tuple[str, EvalResult | None, EvalResult | None]:
         async with sem:
             source = ex.get("source_pdf", "?")
             content = ex["messages"][0]["content"]
@@ -321,42 +266,38 @@ async def main():
                 local_items = await asyncio.to_thread(extractor.extract, content)
                 local_time = time.perf_counter() - t0
                 local_row = evaluate_example(local_items, gt_items)
-                local_row["source"] = source
-                local_row["latency"] = local_time
+                local_row.latency = local_time
 
             api_row = None
             if client is not None:
                 t0 = time.perf_counter()
-                api_items, error = await run_api_inference(client, args.model, content)
+                inference = await run_api_inference(client, args.model, content)
                 api_time = time.perf_counter() - t0
-                if error:
-                    api_row = {
-                        "source": source,
-                        "n_gt": len(gt_items),
-                        "n_pred": 0,
-                        "n_matched": 0,
-                        "precision": 0.0,
-                        "recall": 0.0,
-                        "f1": 0.0,
-                        "avg_name_sim": 0.0,
-                        "name_exact_rate": 0.0,
-                        "latency": api_time,
-                        "error": error,
-                    }
+                if inference.error:
+                    api_row = EvalResult(
+                        n_gt=len(gt_items),
+                        n_pred=0,
+                        n_matched=0,
+                        precision=0.0,
+                        recall=0.0,
+                        f1=0.0,
+                        avg_name_sim=0.0,
+                        name_exact_rate=0.0,
+                        missed_names=[],
+                        extra_names=[],
+                        latency=api_time,
+                        error=inference.error,
+                    )
                 else:
-                    api_row = evaluate_example(api_items, gt_items)
-                    api_row["source"] = source
-                    api_row["latency"] = api_time
+                    api_row = evaluate_example(inference.items, gt_items)
+                    api_row.latency = api_time
 
             return source, local_row, api_row
 
     tasks = [asyncio.create_task(process_one(ex)) for ex in examples]
     for coro in asyncio.as_completed(tasks):
         source, local_row, api_row = await coro
-        if source is None:
-            continue
 
-        all_data.append((source, local_row, api_row))
         if local_row is not None:
             local_results.append(local_row)
         if api_row is not None:
@@ -364,35 +305,35 @@ async def main():
 
         local_str = "ERROR (bad gt)" if local_row is None and extractor else _fmt(local_row) if local_row else "N/A"
         api_str = "ERROR (bad gt)" if api_row is None and client else _fmt(api_row) if api_row else "N/A"
-        local_t = f" {_fmt_time(local_row['latency'])}" if local_row else ""
-        api_t = f" {_fmt_time(api_row['latency'])}" if api_row else ""
+        local_t = f" {_fmt_time(local_row.latency)}" if local_row else ""
+        api_t = f" {_fmt_time(api_row.latency)}" if api_row else ""
         print(f"  [{source:22s}]  Local: {local_str:20s}{local_t}  API: {api_str:20s}{api_t}")
 
         if args.verbose:
-            if local_row and local_row.get("missed_names"):
-                print(f"    Local missed: {local_row['missed_names'][:5]}")
-            if local_row and local_row.get("extra_names"):
-                print(f"    Local extra:  {local_row['extra_names'][:5]}")
-            if api_row and api_row.get("missed_names"):
-                print(f"    API   missed: {api_row['missed_names'][:5]}")
-            if api_row and api_row.get("extra_names"):
-                print(f"    API   extra:  {api_row['extra_names'][:5]}")
+            if local_row and local_row.missed_names:
+                print(f"    Local missed: {local_row.missed_names[:5]}")
+            if local_row and local_row.extra_names:
+                print(f"    Local extra:  {local_row.extra_names[:5]}")
+            if api_row and api_row.missed_names:
+                print(f"    API   missed: {api_row.missed_names[:5]}")
+            if api_row and api_row.extra_names:
+                print(f"    API   extra:  {api_row.extra_names[:5]}")
 
     # ── Summary ──
     print()
     print("═" * 66)
 
-    def avg(rows: list[dict], key: str) -> float:
-        return sum(r.get(key, 0) for r in rows) / len(rows) if rows else 0.0
+    def avg(rows: list[EvalResult], key: str) -> float:
+        return sum(getattr(r, key, 0) for r in rows) / len(rows) if rows else 0.0
 
-    def corpus_recall(rows: list[dict]) -> float:
-        total_matched = sum(r.get("n_matched", 0) for r in rows)
-        total_gt = sum(r.get("n_gt", 0) for r in rows)
+    def corpus_recall(rows: list[EvalResult]) -> float:
+        total_matched = sum(r.n_matched for r in rows)
+        total_gt = sum(r.n_gt for r in rows)
         return total_matched / total_gt if total_gt else 0.0
 
-    def corpus_precision(rows: list[dict]) -> float:
-        total_matched = sum(r.get("n_matched", 0) for r in rows)
-        total_pred = sum(r.get("n_pred", 0) for r in rows)
+    def corpus_precision(rows: list[EvalResult]) -> float:
+        total_matched = sum(r.n_matched for r in rows)
+        total_pred = sum(r.n_pred for r in rows)
         return total_matched / total_pred if total_pred else 0.0
 
     parts = []
@@ -423,7 +364,7 @@ async def main():
     print("═" * 66)
 
     if args.output:
-        out = {"local": local_results, "api": api_results}
+        out: dict[str, list[dict[Any, Any]]] = {"local": [r.model_dump() for r in local_results], "api": [r.model_dump() for r in api_results]}
         with open(args.output, "w", encoding="utf-8") as f:
             json.dump(out, f, indent=2, ensure_ascii=False)
         print(f"Saved to {args.output}")

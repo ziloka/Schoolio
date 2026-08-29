@@ -91,7 +91,7 @@ class TinyExtractorModel:
         logits = self.head(x)
         return logits.squeeze(-1)
 
-    def get_parameters(self):
+    def get_parameters(self) -> list:
         params = []
         for attr in ("token_embed", "pos_embed", "blocks", "ln_f", "head"):
             obj = getattr(self, attr)
@@ -285,7 +285,7 @@ class LocalExtractor:
 
     def save(self, path: str) -> None:
         state_np = {k: v.numpy() for k, v in nn.state.get_state_dict(self.model).items()}
-        np.savez_compressed(path, **state_np)
+        np.savez_compressed(path, **state_np)  # type: ignore[arg-type]
 
     def predict(self, text: str) -> Tensor:
         tokens = self.tokenizer.encode_ordinary(text)
@@ -309,7 +309,7 @@ class LocalExtractor:
         if n_tokens <= self.window_size:
             return self._classify_lines_single(tokens, lines, line_to_tokens)
 
-        return self._classify_lines_sliding(tokens, lines, line_to_tokens, token_starts)
+        return self._classify_lines_sliding(tokens, lines, line_to_tokens)
 
     def _token_starts(self, text: str, tokens: list[int]) -> list[int]:
         starts: list[int] = []
@@ -362,7 +362,6 @@ class LocalExtractor:
         tokens: list[int],
         lines: list[str],
         line_to_tokens: list[list[int]],
-        token_starts: list[int],
     ) -> list[str]:
         n_tokens = len(tokens)
         kept: list[tuple[int, str]] = []

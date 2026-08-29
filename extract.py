@@ -15,6 +15,7 @@ from openai import AsyncOpenAI
 
 from schoolio.schedule_detection import (
     EXTRACT_TOOL,
+    ExtractionResult,
     GradedItem,
     extract_schedule_text,
     find_schedule_pages,
@@ -126,20 +127,20 @@ async def process_one_file(
         response = await client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
-            tools=[EXTRACT_TOOL],
+            tools=[EXTRACT_TOOL],  # type: ignore[list-item]
             temperature=0.3,
         )
         choice = response.choices[0]
         if not choice.message.tool_calls:
             raise ValueError("Model did not call extract_graded_items")
-        args = choice.message.tool_calls[0].function.arguments
+        args = choice.message.tool_calls[0].function.arguments  # type: ignore[union-attr]
         parsed = json.loads(args)
-        course_code = parsed.get("course_code", "")
-        result = []
-        for item in parsed.get("items", []):
-            if not item.get("course_code"):
-                item["course_code"] = course_code
-            result.append(GradedItem(**item))
+        extraction = ExtractionResult.model_validate(parsed)
+        result = extraction.items
+        if extraction.course_code:
+            for item in result:
+                if not item.course_code:
+                    item.course_code = extraction.course_code
         t_llm_done = time.perf_counter()
         log.info(
             "Timing: parse=%.3fs llm_call=%.3fs total=%.3fs",
@@ -288,7 +289,7 @@ async def main() -> None:
                 )
             else:
                 fp, total_pages, page_nums, result, error = await process_one_file(
-                    file_path, client, args.model, args.debug, args.out_dir
+                    file_path, client, args.model, args.debug, args.out_dir  # type: ignore[arg-type]
                 )
 
             print(f"\n{fp}")

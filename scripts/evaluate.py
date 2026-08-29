@@ -21,13 +21,13 @@ Create a test file by running:
 import argparse
 import json
 import os
-import sys  # kept for sys.exit
-from difflib import SequenceMatcher
+import sys
 
 import ollama
 from dotenv import load_dotenv
 
-from schoolio.schedule_detection import EXTRACT_TOOL
+from schoolio.models import EvalResult, InferenceResult, evaluate_example
+from schoolio.schedule_detection import EXTRACT_TOOL, ExtractionResult, GradedItem
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(_HERE, ".env"))  # scripts/.env
@@ -38,88 +38,13 @@ load_dotenv(os.path.join(_HERE, "..", ".env"))  # root .env (fallback)
 # ---------------------------------------------------------------------------
 
 
-def _normalize_date(d: str) -> str:
-    """Strip leading zeros: '01/05' → '1/5'."""
-    parts = d.strip().replace("-", "/").split("/")
-    if len(parts) >= 2:
-        try:
-            return f"{int(parts[0])}/{int(parts[1])}"
-        except ValueError:
-            pass
-    return d.strip().lower()
-
-
-def _name_sim(a: str, b: str) -> float:
-    return SequenceMatcher(None, a.lower().strip(), b.lower().strip()).ratio()
-
-
-def _item_key(item: dict) -> tuple:
-    """(normalized_date, normalized_type) used as matching key."""
-    return (
-        _normalize_date(item.get("due_date", "")),
-        item.get("type", "").lower().strip(),
-    )
-
-
-def match_items(predicted: list, ground_truth: list):
-    """Greedy match predicted items to ground truth by (date, type) key.
-
-    Returns:
-        matched:  [(pred_item, gt_item), ...]
-        extra:    predicted items with no ground truth counterpart
-        missed:   ground truth items that were not predicted
-    """
-    gt_remaining = list(ground_truth)
-    matched = []
-    extra = []
-
-    for pred in predicted:
-        key = _item_key(pred)
-        idx = next((i for i, g in enumerate(gt_remaining) if _item_key(g) == key), None)
-        if idx is not None:
-            matched.append((pred, gt_remaining.pop(idx)))
-        else:
-            extra.append(pred)
-
-    return matched, extra, gt_remaining  # gt_remaining = missed
-
-
-def evaluate_example(predicted: list, ground_truth: list) -> dict:
-    matched, extra, missed = match_items(predicted, ground_truth)
-
-    n_pred = len(predicted)
-    n_gt = len(ground_truth)
-    n_matched = len(matched)
-
-    precision = n_matched / n_pred if n_pred else 0.0
-    recall = n_matched / n_gt if n_gt else 1.0
-    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
-
-    name_sims = [_name_sim(p.get("name", ""), g.get("name", "")) for p, g in matched]
-    avg_name_sim = sum(name_sims) / len(name_sims) if name_sims else 0.0
-    name_exact = sum(1 for s in name_sims if s >= 0.95) / len(name_sims) if name_sims else 0.0
-
-    return {
-        "n_gt": n_gt,
-        "n_pred": n_pred,
-        "n_matched": n_matched,
-        "precision": precision,
-        "recall": recall,
-        "f1": f1,
-        "avg_name_sim": avg_name_sim,
-        "name_exact_rate": name_exact,
-        "missed_names": [g.get("name", "?") for g in missed],
-        "extra_names": [p.get("name", "?") for p in extra],
-    }
-
-
 # ---------------------------------------------------------------------------
 # Inference
 # ---------------------------------------------------------------------------
 
 
-def run_inference(client, model: str, user_content: str):
-    """Returns (items_list, error_str). items_list is [] on error."""
+def run_inference(client: ollama.Client, model: str, user_content: str) -> InferenceResult:
+    """Returns InferenceResult with items and optional error."""
     try:
         response = client.chat(
             model=model,
@@ -129,14 +54,14 @@ def run_inference(client, model: str, user_content: str):
         )
         tool_calls = response.message.tool_calls or []
         if not tool_calls:
-            return [], "Model did not call extract_graded_items"
+            return InferenceResult(items=[], error="Model did not call extract_graded_items")
         args = tool_calls[0].function.arguments
-        return args.get("items", []), None
+        return InferenceResult(items=ExtractionResult.model_validate(args).items)
     except Exception as e:
-        return [], str(e)
+        return InferenceResult(items=[], error=str(e))
 
 
-def parse_gt(gt_msg: dict):
+def parse_gt(gt_msg: dict) -> list[GradedItem]:
     """Parse ground truth from an assistant message dict.
 
     Handles both formats:
@@ -147,14 +72,14 @@ def parse_gt(gt_msg: dict):
         args = gt_msg["tool_calls"][0]["function"]["arguments"]
         if isinstance(args, str):
             args = json.loads(args)
-        return args.get("items", [])
+        return ExtractionResult.model_validate(args).items
     content = gt_msg.get("content", "")
     raw = json.loads(content)
     if isinstance(raw, list):
-        return raw
+        return [GradedItem(**item) for item in raw]
     if isinstance(raw, dict) and "items" in raw:
-        return raw["items"]
-    return [raw]
+        return ExtractionResult.model_validate(raw).items
+    return [GradedItem(**raw)]
 
 
 # ---------------------------------------------------------------------------
@@ -162,7 +87,7 @@ def parse_gt(gt_msg: dict):
 # ---------------------------------------------------------------------------
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate extraction model on a test set.")
     parser.add_argument(
         "--model",
@@ -197,7 +122,7 @@ def main():
     print(f"Model:         {args.model} @ {args.base_url}\n")
 
     client = ollama.Client(host=args.base_url)
-    all_results = []
+    all_results: list[EvalResult] = []
     inference_errors = 0
 
     for i, ex in enumerate(examples):
@@ -211,37 +136,36 @@ def main():
             print(f"  [{source}] Bad ground truth, skipping")
             continue
 
-        pred_items, error = run_inference(client, args.model, user_content)
+        inference = run_inference(client, args.model, user_content)
 
-        if error:
+        if inference.error:
             inference_errors += 1
-            row = {
-                "source": source,
-                "n_gt": len(gt_items),
-                "n_pred": 0,
-                "n_matched": 0,
-                "precision": 0.0,
-                "recall": 0.0,
-                "f1": 0.0,
-                "avg_name_sim": 0.0,
-                "name_exact_rate": 0.0,
-                "error": error,
-            }
+            row = EvalResult(
+                n_gt=len(gt_items),
+                n_pred=0,
+                n_matched=0,
+                precision=0.0,
+                recall=0.0,
+                f1=0.0,
+                avg_name_sim=0.0,
+                name_exact_rate=0.0,
+                missed_names=[],
+                extra_names=[],
+            )
         else:
-            row = evaluate_example(pred_items, gt_items)
-            row["source"] = source
+            row = evaluate_example(inference.items, gt_items)
 
         all_results.append(row)
 
         if args.verbose:
-            tag = "ERROR" if error else f"P={row['precision']:.2f} R={row['recall']:.2f} F1={row['f1']:.2f}"
-            print(f"[{source}]  GT:{row['n_gt']}  Pred:{row['n_pred']}  Matched:{row['n_matched']}  {tag}")
-            if not error:
-                print(f"  NameSim={row['avg_name_sim']:.2f}  NameExact={row['name_exact_rate']:.2f}")
-                if row.get("missed_names"):
-                    print(f"  Missed: {row['missed_names'][:5]}")
-                if row.get("extra_names"):
-                    print(f"  Extra:  {row['extra_names'][:5]}")
+            tag = "ERROR" if inference.error else f"P={row.precision:.2f} R={row.recall:.2f} F1={row.f1:.2f}"
+            print(f"[{source}]  GT:{row.n_gt}  Pred:{row.n_pred}  Matched:{row.n_matched}  {tag}")
+            if not inference.error:
+                print(f"  NameSim={row.avg_name_sim:.2f}  NameExact={row.name_exact_rate:.2f}")
+                if row.missed_names:
+                    print(f"  Missed: {row.missed_names[:5]}")
+                if row.extra_names:
+                    print(f"  Extra:  {row.extra_names[:5]}")
             print()
 
     if not all_results:
@@ -250,12 +174,12 @@ def main():
 
     n = len(all_results)
 
-    def avg(k: str) -> float:
-        return sum(r.get(k, 0) for r in all_results) / n
+    def avg(key: str) -> float:
+        return float(sum(getattr(r, key, 0) for r in all_results)) / n
 
-    total_gt = sum(r.get("n_gt", 0) for r in all_results)
-    total_pred = sum(r.get("n_pred", 0) for r in all_results)
-    total_matched = sum(r.get("n_matched", 0) for r in all_results)
+    total_gt = sum(r.n_gt for r in all_results)
+    total_pred = sum(r.n_pred for r in all_results)
+    total_matched = sum(r.n_matched for r in all_results)
 
     print("=" * 52)
     print(f"RESULTS — {n} examples, {inference_errors} inference errors")
@@ -280,7 +204,7 @@ def main():
 
     if args.output:
         with open(args.output, "w", encoding="utf-8") as f:
-            json.dump(all_results, f, indent=2, ensure_ascii=False)
+            json.dump([r.model_dump() for r in all_results], f, indent=2, ensure_ascii=False)
         print(f"\nPer-example results written to {args.output}")
 
 

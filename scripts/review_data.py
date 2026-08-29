@@ -24,6 +24,8 @@ import sys
 
 from dotenv import load_dotenv
 
+from schoolio.schedule_detection import ExtractionResult, GradedItem
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(_HERE, ".env"))
 load_dotenv(os.path.join(_HERE, "..", ".env"))
@@ -34,16 +36,16 @@ load_dotenv(os.path.join(_HERE, "..", ".env"))
 # ---------------------------------------------------------------------------
 
 
-def format_items(assistant_msg: str) -> list:
-    """Parse assistant JSON into a list of item dicts."""
+def format_items(assistant_msg: str) -> list[GradedItem]:
+    """Parse assistant JSON into a list of GradedItem objects."""
     try:
         parsed = json.loads(assistant_msg)
         if isinstance(parsed, list):
-            return parsed
+            return [GradedItem(**item) for item in parsed]
         if isinstance(parsed, dict) and "items" in parsed:
-            return parsed["items"]
-        return [parsed]
-    except json.JSONDecodeError:
+            return ExtractionResult.model_validate(parsed).items
+        return [GradedItem(**parsed)]
+    except (json.JSONDecodeError, Exception):
         return []
 
 
@@ -51,16 +53,16 @@ def get_schedule_text(ex: dict) -> str:
     """Extract the raw schedule text from the user message."""
     for msg in ex["messages"]:
         if msg["role"] == "user":
-            content = msg["content"]
+            content: str = msg["content"]
             # Strip the "### Schedule Text:\n" prefix if present
             marker = "### Schedule Text:\n"
             if marker in content:
-                return content[content.index(marker) + len(marker) :]
+                return content[content.index(marker) + len(marker):]
             return content
     return ""
 
 
-def print_example(ex: dict, index: int, total: int, max_text_lines: int = 40):
+def print_example(ex: dict, index: int, total: int, max_text_lines: int = 40) -> None:
     source = ex.get("source_pdf") or ex.get("source", "unknown")
     assistant_msg = ex["messages"][-1]["content"]
     items = format_items(assistant_msg)
@@ -82,10 +84,7 @@ def print_example(ex: dict, index: int, total: int, max_text_lines: int = 40):
     print("\n--- EXTRACTED ITEMS ---")
     if items:
         for item in items:
-            due = item.get("due_date", "?")
-            typ = item.get("type", "?")
-            name = item.get("name", "?")
-            print(f"  {due:>6}  {typ:<12}  {name}")
+            print(f"  {item.due_date:>6}  {item.type:<12}  {item.name}")
         print(f"  ({len(items)} items)")
     else:
         print(f"  [Invalid JSON]: {assistant_msg[:300]}...")
@@ -96,7 +95,7 @@ def print_example(ex: dict, index: int, total: int, max_text_lines: int = 40):
 # ---------------------------------------------------------------------------
 
 
-def review_one(ex: dict, index: int, total: int, ask_reason: bool = False):
+def review_one(ex: dict, index: int, total: int, ask_reason: bool = False) -> tuple[str, str]:
     """Show example and prompt for a/f/s/q. Returns (decision, reason)."""
     print_example(ex, index, total)
     print()
@@ -147,7 +146,7 @@ def _build_review_user_content(ex: dict) -> str:
     """Format an example for the AI reviewer, including full schedule text."""
     schedule_text = get_schedule_text(ex)
     items = format_items(ex["messages"][-1]["content"])
-    return f"### Source schedule text:\n{schedule_text}\n\n### Extracted items:\n{json.dumps(items, indent=2)}"
+    return f"### Source schedule text:\n{schedule_text}\n\n### Extracted items:\n{json.dumps([item.model_dump() for item in items], indent=2)}"
 
 
 def build_fewshot_messages(seed_decisions: list) -> list:
@@ -163,7 +162,7 @@ def build_fewshot_messages(seed_decisions: list) -> list:
     return messages
 
 
-def ai_review_one(client, model: str, ex: dict, fewshot_messages: list) -> tuple:
+def ai_review_one(client, model: str, ex: dict, fewshot_messages: list) -> tuple[str, str]:  # type: ignore[no-untyped-def]
     """Ask AI to review one example. Returns (decision, reason)."""
     user_content = _build_review_user_content(ex)
 
@@ -192,7 +191,7 @@ def ai_review_one(client, model: str, ex: dict, fewshot_messages: list) -> tuple
 # ---------------------------------------------------------------------------
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Review training data with optional AI assistance.")
     parser.add_argument(
         "--file",

@@ -44,7 +44,7 @@ def get_google_services(config: SyncConfig) -> tuple[Resource, Resource]:
 
 
 def _load_or_refresh_credentials(config: SyncConfig) -> Credentials:
-    creds = None
+    creds: Credentials | None = None
 
     if os.path.exists(config.token_path):
         try:
@@ -87,7 +87,7 @@ def is_authenticated(config: SyncConfig) -> bool:
         try:
             with open(config.token_path) as f:
                 creds = Credentials.from_authorized_user_info(json.load(f), config.google_calendar_scopes)
-            return creds.valid or (creds.expired and creds.refresh_token)
+            return bool(creds.valid or (creds.expired and creds.refresh_token))
         except Exception:
             return False
     return False

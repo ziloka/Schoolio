@@ -44,7 +44,7 @@ def compute_precision_recall(logits: Tensor, targets: Tensor) -> tuple[float, fl
     return prec, rec, f1
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Train TinyGrad local extractor")
     parser.add_argument("--data-dir", default="data/training/", help="Directory with tokens.npy, labels.npy")
     parser.add_argument("--output", default=None, help="Output path for model weights")
@@ -143,7 +143,7 @@ def main():
 
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     state_np = {k: v.numpy() for k, v in nn.state.get_state_dict(model).items()}
-    np.savez_compressed(output_path, **state_np)
+    np.savez_compressed(output_path, **state_np)  # type: ignore[arg-type]
     print(f"Saved to {output_path}")
 
 

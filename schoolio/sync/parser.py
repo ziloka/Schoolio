@@ -13,6 +13,7 @@ from openai import AsyncOpenAI
 
 from schoolio.schedule_detection import (
     EXTRACT_TOOL,
+    ExtractionResult,
     GradedItem,
     extract_schedule_text,
     find_schedule_pages,
@@ -153,7 +154,7 @@ def _build_group_prompt(
     file_texts: list[str],
 ) -> str:
     parts = []
-    for fpath, ftext in zip(file_paths, file_texts):
+    for fpath, ftext in zip(file_paths, file_texts, strict=True):
         fname = os.path.basename(fpath)
         parts.append(f"--- FILE: {fname} ---\n{ftext}")
     combined = "\n\n".join(parts)
@@ -196,7 +197,7 @@ async def _call_llm_extract(
     response = await client.chat.completions.create(
         model=model,
         messages=[{"role": "user", "content": prompt}],
-        tools=[EXTRACT_TOOL],
+        tools=[EXTRACT_TOOL],  # type: ignore[list-item]
         temperature=0.2,
     )
     choice = response.choices[0]
@@ -204,15 +205,14 @@ async def _call_llm_extract(
         logger.warning("  LLM did not call extract_graded_items, trying content fallback")
         return _fallback_parse(choice.message.content, inferred_code)
 
-    args = choice.message.tool_calls[0].function.arguments
+    args = choice.message.tool_calls[0].function.arguments  # type: ignore[union-attr]
     parsed = json.loads(args)
-
-    course_code = parsed.get("course_code", inferred_code)
-    items = []
-    for item in parsed.get("items", []):
-        if not item.get("course_code"):
-            item["course_code"] = course_code
-        items.append(GradedItem(**item))
+    extraction = ExtractionResult.model_validate(parsed)
+    items = extraction.items
+    fallback_code = extraction.course_code or inferred_code
+    for item in items:
+        if not item.course_code:
+            item.course_code = fallback_code
     return items
 
 
@@ -309,23 +309,20 @@ async def parse_syllabi(
 def _fallback_parse(content: str | None, inferred_code: str = "") -> list[GradedItem]:
     if not content:
         return []
-    items = []
     try:
         parsed = json.loads(content)
         if isinstance(parsed, list):
-            for item in parsed:
-                if not item.get("course_code"):
-                    item["course_code"] = inferred_code
-                items.append(GradedItem(**item))
-        elif isinstance(parsed, dict) and "items" in parsed:
-            course_code = parsed.get("course_code", inferred_code)
-            for item in parsed["items"]:
-                if not item.get("course_code"):
-                    item["course_code"] = course_code
-                items.append(GradedItem(**item))
+            return [GradedItem(**item) for item in parsed]
+        if isinstance(parsed, dict) and "items" in parsed:
+            extraction = ExtractionResult.model_validate(parsed)
+            fallback_code = extraction.course_code or inferred_code
+            for item in extraction.items:
+                if not item.course_code:
+                    item.course_code = fallback_code
+            return extraction.items
     except (json.JSONDecodeError, Exception):
         logger.warning("  Fallback JSON parsing also failed")
-    return items
+    return []
 
 
 def classify_item_type(item_type: str) -> str:

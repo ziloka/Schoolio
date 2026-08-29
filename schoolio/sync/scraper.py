@@ -37,7 +37,8 @@ SYLLABUS_SELECTORS = [
 def _load_state() -> dict:
     try:
         with open(STATE_FILE) as f:
-            return json.load(f)
+            data: dict = json.load(f)
+            return data
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
 

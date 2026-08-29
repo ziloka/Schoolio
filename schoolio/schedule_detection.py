@@ -17,6 +17,7 @@ class GradedItem(BaseModel):
 
 class ExtractionResult(BaseModel):
     items: list[GradedItem]
+    course_code: str = ""
 
 
 SCHEDULE_KEYWORDS = [
@@ -158,7 +159,7 @@ def _extract_page_text(page: fitz.Page, keyword_y: float | None = None) -> str:
     clip = None
     if keyword_y is not None:
         clip = fitz.Rect(0, keyword_y, page.rect.width, page.rect.height)
-    return page.get_text(clip=clip)
+    return str(page.get_text(clip=clip))
 
 
 def extract_schedule_text(doc: fitz.Document, schedule_pages: list[dict[str, Any]]) -> str:

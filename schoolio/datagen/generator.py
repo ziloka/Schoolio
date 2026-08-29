@@ -104,7 +104,7 @@ class SyllabusGenerator:
         results: list[dict | None] = [None] * len(work_items)
         sem = asyncio.Semaphore(concurrency)
 
-        async def process_item(idx: int, seed: dict, difficulty: str):
+        async def process_item(idx: int, seed: dict, difficulty: str) -> None:
             async with sem:
                 try:
                     config = self.random_config(difficulty_target=difficulty)

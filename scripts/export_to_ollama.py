@@ -126,7 +126,7 @@ def convert_with_docker(merged_dir: str, gguf_dir: str, quantization: str) -> st
 # ---------------------------------------------------------------------------
 
 
-def convert_with_unsloth(model, tokenizer, gguf_dir: str, quantization: str) -> str:
+def convert_with_unsloth(model, tokenizer, gguf_dir: str, quantization: str) -> str:  # type: ignore[no-untyped-def]
     """Convert to GGUF using Unsloth's built-in method.
 
     Compiles llama.cpp from source on the first run (~5 min), then caches it.
@@ -145,7 +145,7 @@ def convert_with_unsloth(model, tokenizer, gguf_dir: str, quantization: str) -> 
 # ---------------------------------------------------------------------------
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Export fine-tuned model to Ollama.")
     parser.add_argument(
         "--model-dir",
