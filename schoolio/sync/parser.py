@@ -244,6 +244,7 @@ def parse_syllabi(
     file_paths: list[str],
     config: SyncConfig,
     aggressive: bool = False,
+    max_workers: int = 4,
 ) -> list[GradedItem]:
     client = OpenAI(base_url=config.llm_base_url, api_key=config.llm_api_key)
     all_items: list[GradedItem] = []
@@ -251,23 +252,21 @@ def parse_syllabi(
     groups = _group_files_by_course(file_paths)
     logger.info("Grouped %d file(s) into %d course group(s)", len(file_paths), len(groups))
 
-    for group_code, grouped_paths in groups.items():
+    def process_group(group_code: str, grouped_paths: list[str]) -> list[GradedItem]:
         label = group_code if group_code != "__ungrouped__" else "ungrouped"
         logger.info("Processing group: %s (%d file(s))", label, len(grouped_paths))
 
         file_texts = []
-        valid_paths = []
         for path in grouped_paths:
             text = _read_file_text(path)
             if text.strip():
                 file_texts.append(text)
-                valid_paths.append(path)
             else:
                 logger.warning("  No text extracted from %s, skipping", os.path.basename(path))
 
         if not file_texts:
             logger.warning("  No usable text in group %s", label)
-            continue
+            return []
 
         inferred_code = (
             group_code
@@ -275,7 +274,7 @@ def parse_syllabi(
             else _infer_course_code_from_text(file_texts[0])
         )
 
-        prompt = _build_group_prompt(group_code, valid_paths, file_texts)
+        prompt = _build_group_prompt(group_code, grouped_paths, file_texts)
         try:
             items = _call_llm_extract(client, config.llm_model, prompt, inferred_code)
             logger.info("  Extracted %d item(s) from group %s", len(items), label)
@@ -286,11 +285,22 @@ def parse_syllabi(
                     logger.info("  Second pass found %d additional item(s)", len(extra))
                     items.extend(extra)
 
-            all_items.extend(items)
             if not items:
                 logger.warning("  No graded items found for group %s — LLM may have missed them", label)
+            return items
         except Exception as e:
             logger.warning("  Failed to parse group %s: %s", label, e)
+            return []
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = {
+            pool.submit(process_group, code, paths): code
+            for code, paths in groups.items()
+        }
+        for future in as_completed(futures):
+            all_items.extend(future.result())
 
     return all_items
 

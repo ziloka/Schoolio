@@ -262,10 +262,18 @@ def postprocess_lines(line_texts: list[str], course_code: str = "") -> list[Grad
 
 
 class LocalExtractor:
-    def __init__(self, model_path: str | None = None, threshold: float = 0.5):
+    def __init__(
+        self,
+        model_path: str | None = None,
+        threshold: float = 0.5,
+        window_size: int = 512,
+        stride: int = 384,
+    ):
         self.tokenizer = build_tokenizer()
         self.model = TinyExtractorModel()
         self.threshold = threshold
+        self.window_size = min(window_size, self.model.max_seq_len)
+        self.stride = stride
         if model_path:
             self.load(model_path)
 
@@ -287,49 +295,115 @@ class LocalExtractor:
         logits = self.model(token_tensor)
         return logits
 
-    def extract(self, text: str, course_code_hint: str = "") -> list[GradedItem]:
-        logits = self.predict(text)
-        probs = logits.sigmoid().numpy()[0]
+    def predict_lines(self, text: str) -> list[str]:
         tokens = self.tokenizer.encode_ordinary(text)
-        if len(tokens) > self.model.max_seq_len:
-            tokens = tokens[: self.model.max_seq_len]
+        lines = text.split("\n")
+        if len(lines) > 1 and not lines[-1].strip():
+            lines = lines[:-1]
 
-        # Map each token to a char start offset in the original text.
-        token_starts: list[int] = []
+        token_starts = self._token_starts(text, tokens)
+        line_to_tokens = self._map_lines_to_tokens(lines, text, token_starts)
+
+        n_tokens = len(tokens)
+
+        if n_tokens <= self.window_size:
+            return self._classify_lines_single(tokens, lines, line_to_tokens)
+
+        return self._classify_lines_sliding(tokens, lines, line_to_tokens, token_starts)
+
+    def _token_starts(self, text: str, tokens: list[int]) -> list[int]:
+        starts: list[int] = []
         pos = 0
         for t in tokens:
             decoded = self.tokenizer.decode([t])
             start = text.find(decoded, pos)
             if start == -1:
                 start = pos
-            token_starts.append(start)
+            starts.append(start)
             pos = start + max(len(decoded), 1)
+        return starts
 
-        lines = text.split("\n")
-        if len(lines) > 1 and not lines[-1].strip():
-            lines = lines[:-1]
-
-        prob_lines: list[tuple[str, float]] = []
+    def _map_lines_to_tokens(
+        self, lines: list[str], text: str, token_starts: list[int]
+    ) -> list[list[int]]:
+        result: list[list[int]] = []
         for line_text in lines:
             line_start = text.find(line_text)
             if line_start < 0:
-                prob_lines.append((line_text, 0.0))
+                result.append([])
                 continue
-            idxs = [i for i, s in enumerate(token_starts) if s >= line_start and s < line_start + len(line_text)]
+            idxs = [
+                i
+                for i, s in enumerate(token_starts)
+                if s >= line_start and s < line_start + len(line_text)
+            ]
+            result.append(idxs)
+        return result
+
+    def _classify_lines_single(
+        self, tokens: list[int], lines: list[str], line_to_tokens: list[list[int]]
+    ) -> list[str]:
+        tensor = Tensor([tokens], dtype=dtypes.int32)
+        probs = self.model(tensor).sigmoid().numpy()[0]
+
+        prob_lines: list[tuple[str, float]] = []
+        for i, line_text in enumerate(lines):
+            idxs = line_to_tokens[i]
             if not idxs:
                 prob_lines.append((line_text, 0.0))
+            else:
+                prob_lines.append((line_text, float(probs[idxs].max())))
+
+        adaptive = self._adaptive_threshold(prob_lines)
+        return [line.strip() for line, p in prob_lines if p >= adaptive]
+
+    def _classify_lines_sliding(
+        self,
+        tokens: list[int],
+        lines: list[str],
+        line_to_tokens: list[list[int]],
+        token_starts: list[int],
+    ) -> list[str]:
+        n_tokens = len(tokens)
+        kept: list[tuple[int, str]] = []
+        seen: set[str] = set()
+
+        for chunk_start in range(0, n_tokens, self.stride):
+            chunk_end = min(chunk_start + self.window_size, n_tokens)
+            chunk_tokens = tokens[chunk_start:chunk_end]
+            tensor = Tensor([chunk_tokens], dtype=dtypes.int32)
+            probs = self.model(tensor).sigmoid().numpy()[0]
+
+            chunk_abs = set(range(chunk_start, chunk_end))
+            chunk_probs: list[tuple[str, float]] = []
+
+            for i, line_text in enumerate(lines):
+                overlapping = [j for j in line_to_tokens[i] if j in chunk_abs]
+                if not overlapping:
+                    continue
+                rel = [j - chunk_start for j in overlapping]
+                chunk_probs.append((line_text, float(probs[rel].max())))
+
+            if not chunk_probs:
                 continue
-            max_prob = float(probs[idxs].max())
-            prob_lines.append((line_text, max_prob))
 
-        max_doc_prob = max((p for _, p in prob_lines), default=0.0)
-        adaptive = max(0.12, max_doc_prob * 0.45)
+            adaptive = self._adaptive_threshold(chunk_probs)
+            for line_text, p in chunk_probs:
+                if p >= adaptive and line_text.strip() not in seen:
+                    stripped = line_text.strip()
+                    seen.add(stripped)
+                    kept.append((i, stripped))
 
-        keep_lines: list[str] = []
-        for line_text, max_prob in prob_lines:
-            if max_prob >= adaptive:
-                keep_lines.append(line_text.strip())
+        kept.sort(key=lambda x: x[0])
+        return [line for _, line in kept]
 
+    @staticmethod
+    def _adaptive_threshold(prob_lines: list[tuple[str, float]]) -> float:
+        max_p = max((p for _, p in prob_lines), default=0.0)
+        return max(0.12, max_p * 0.45)
+
+    def extract(self, text: str, course_code_hint: str = "") -> list[GradedItem]:
+        keep_lines = self.predict_lines(text)
         course_code = course_code_hint or _extract_course_code(" ".join(keep_lines))
         return postprocess_lines(keep_lines, course_code)
 
