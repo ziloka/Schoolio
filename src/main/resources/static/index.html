@@ -31,16 +31,25 @@
   <!-- Header -->
   <header class="bg-gradient-to-r from-purple-700 via-indigo-600 to-blue-500 text-white py-12 shadow-xl text-center">
     <h1 class="text-5xl font-bold">Schoolio</h1>
-    <p class="text-xl mt-2">Your Smart Academic Planner</p>
+    <p class="text-xl mt-2">Your smart academic planner</p>
   </header>
 
   <!-- Upload Section -->
   <section class="max-w-6xl mx-auto mt-10">
     <div class="bg-white/90 backdrop-blur-md p-8 rounded-3xl shadow-2xl">
-      <form id="syllabus-form" action="/upload-syllabus" method="post" enctype="multipart/form-data"></form>
+      <form id="syllabus-form" action="/upload-syllabus" method="post" enctype="multipart/form-data">
         <h2 class="text-2xl font-semibold mb-4">Upload Your Syllabus</h2>
         <input type="file" id="syllabusUpload" class="w-full p-3 border rounded-lg" />
-        <button id="uploadBtn" class="mt-4 bg-indigo-600 text-white px-6 py-2 rounded-full hover:bg-indigo-700">Upload & Parse</button>
+        <div id="sectionContainer" class="form-group mt-4 hidden">
+          <label for="sectionSelect" class="block font-semibold mb-2">
+            Which course section are you enrolled in?
+          </label>
+
+          <select id="sectionSelect" class="w-full p-3 rounded-lg border bg-white">
+            <option value="">Select your section</option>
+          </select>
+        </div>
+        <button type="button" id="uploadBtn" class="mt-4 bg-indigo-600 text-white px-6 py-2 rounded-full hover:bg-indigo-700">Upload & Parse</button>
       </form>
     </div>
   </section>
@@ -91,8 +100,6 @@
     <!-- Calendar -->
     <div class="bg-white/90 backdrop-blur-md p-8 rounded-3xl shadow-2xl">
       <h2 class="text-2xl font-semibold mb-4">Calendar</h2>
-         <h3 id="calendarHeader" class="text-xl font-semibold mb-4 text-center"></h3>
-
       <div class="grid grid-cols-7 gap-2 text-center text-sm font-semibold text-gray-700 mb-2">
         <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
       </div>
@@ -141,13 +148,49 @@
 
   <!-- JavaScript -->
 <script>
-  function getPriorityColor(priority) {
-    if (priority >= 8) return "text-red-600";
-    if (priority >= 4) return "text-orange-500";
-    return "text-green-600";
-  }
-    
   const tasks = [];
+
+  let detectedSectionData = null;
+
+  async function detectSections(file) {
+    const formData = new FormData();
+    formData.append("syllabus", file);
+
+    const response = await fetch("/chat/sections", {
+        method: "POST",
+        body: formData
+    });
+
+    if (!response.ok) {
+        const error = await response.text();
+        throw new Error(error || "Failed to detect course sections.");
+    }
+
+    const data = await response.json();
+
+    console.log("Detected sections:", data);
+
+    return data;
+  }
+  
+  function populateSections(sections) {
+    const container = document.getElementById("sectionContainer");
+    const select = document.getElementById("sectionSelect");
+
+    select.innerHTML = '<option value="">Select your section</option>';
+
+    sections.forEach(section => {
+        const option = document.createElement("option");
+
+        option.value = `${section.name} - ${section.meetingTime}`;
+        option.textContent = `${section.name} - ${section.meetingTime}`;
+
+        select.appendChild(option);
+    });
+
+    container.classList.remove("hidden");
+  }
+
   const events = [];
   let currentDayOffset = 0;
 
@@ -158,35 +201,31 @@
   }
 
   function renderCalendar() {
-  const calendar = document.getElementById("calendar");
-  calendar.innerHTML = "";
+    const calendar = document.getElementById("calendar");
+    calendar.innerHTML = "";
 
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = today.getMonth();
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = today.getMonth();
 
-  // Set calendar header
-  const monthName = today.toLocaleString("default", { month: "long" });
-  document.getElementById("calendarHeader").textContent = `${monthName} ${year}`;
+    const firstDayOfMonth = new Date(year, month, 1);
+    const lastDayOfMonth = new Date(year, month + 1, 0);
+    const startDay = firstDayOfMonth.getDay();
+    const totalDays = lastDayOfMonth.getDate();
+    const totalCells = Math.ceil((startDay + totalDays) / 7) * 7;
 
-  const firstDayOfMonth = new Date(year, month, 1);
-  const lastDayOfMonth = new Date(year, month + 1, 0);
-  const startDay = firstDayOfMonth.getDay();
-  const totalDays = lastDayOfMonth.getDate();
-  const totalCells = Math.ceil((startDay + totalDays) / 7) * 7;
+    for (let i = 0; i < totalCells; i++) {
+      const cell = document.createElement("div");
+      cell.className = "bg-gray-50 p-4 rounded-lg border h-24 flex items-start justify-start";
 
-  for (let i = 0; i < totalCells; i++) {
-    const cell = document.createElement("div");
-    cell.className = "bg-gray-50 p-4 rounded-lg border h-24 flex items-start justify-start";
+      const dayNumber = i - startDay + 1;
+      if (i >= startDay && dayNumber <= totalDays) {
+        cell.innerHTML = `<strong>${dayNumber}</strong>`;
+      }
 
-    const dayNumber = i - startDay + 1;
-    if (i >= startDay && dayNumber <= totalDays) {
-      cell.innerHTML = `<strong>${dayNumber}</strong>`;
+      calendar.appendChild(cell);
     }
-
-    calendar.appendChild(cell);
   }
-}
 
   function renderTodoList() {
     const list = document.getElementById("todo-list");
@@ -216,13 +255,8 @@
       checkbox.className = "w-5 h-5 accent-green-600";
       checkbox.checked = task.done;
       checkbox.addEventListener("change", () => {
-        task.done = checkbox.checked;
-
-        // Optional: If unchecked, restore priority to default (or leave as-is)
-        if (!task.done && task.priority === 0) {
-            task.priority = 1.0; // or any fallback value
-        }
-
+        task.done = true;
+        task.priority = 0;
         renderTodoList();
       });
 
@@ -234,7 +268,7 @@
       left.appendChild(label);
 
       const tag = document.createElement("span");
-      tag.className = task.done ? "text-green-600 font-bold" : `${getPriorityColor(task.priority)} font-semibold`;
+      tag.className = task.done ? "text-green-600 font-bold" : "text-red-600 font-semibold";
       tag.textContent = task.done ? "✓" : `Priority: ${task.priority}`;
 
       topRow.appendChild(left);
@@ -254,20 +288,11 @@
         editBtn.textContent = "✏️ Edit Priority";
         editBtn.className = "text-blue-600 hover:underline";
         editBtn.onclick = () => {
-            const newPriority = prompt("Enter new priority (0–10):", task.priority);
-            const parsed = parseFloat(newPriority);
-
-            if (
-                newPriority !== null &&
-                !isNaN(parsed) &&
-                parsed >= 0 &&
-                parsed <= 10
-            ) {
-                task.priority = parsed;
-                renderTodoList();
-            } else {
-                alert("Please enter a valid priority between 0 and 10.");
-            }
+          const newPriority = prompt("Enter new priority:", task.priority);
+          if (newPriority !== null && !isNaN(parseFloat(newPriority))) {
+            task.priority = parseFloat(newPriority);
+            renderTodoList();
+          }
         };
 
         const deleteBtn = document.createElement("button");
@@ -319,8 +344,8 @@
     const date = document.getElementById("eventDate").value;
     const time = document.getElementById("eventTime").value;
 
-    if (!name || !date) {
-      alert("Please enter a valid priority between 0 and 10.");
+    if (!name || !date || !time) {
+      alert("Please fill out all event fields.");
       return;
     }
 
@@ -338,12 +363,10 @@
 
   document.getElementById("addManualTaskBtn").addEventListener("click", () => {
     const name = document.getElementById("manualTaskName").value.trim();
-    const rawDate = document.getElementById("manualTaskDate").value;
-    const date = new Date(rawDate + "T00:00:00"); 
-    // Ensures correct local date    
+    const date = new Date(document.getElementById("manualTaskDate").value);
     const priority = parseFloat(document.getElementById("manualTaskPriority").value);
 
-    if (!name || isNaN(priority) || isNaN(date.getTime()) || priority < 0 || priority > 10) {
+    if (!name || isNaN(priority) || isNaN(date.getTime())) {
       alert("Please fill out all fields correctly.");
       return;
     }
@@ -377,35 +400,95 @@
   document.getElementById("uploadBtn").addEventListener("click", async () => {
     const fileInput = document.getElementById("syllabusUpload");
     const file = fileInput.files[0];
-    if (!file) return alert("Please upload a syllabus file.");
+    const sectionSelect = document.getElementById("sectionSelect");
+    const sectionContainer = document.getElementById("sectionContainer");
+    const uploadBtn = document.getElementById("uploadBtn");
 
-    const formData = new FormData();
-    formData.append("syllabus", file);
-    
-    fetch("/chat/upload", {
+    if (!file) {
+      return alert("Please upload a syllabus file.");
+    }
+
+    try {
+      // STAGE 1: Detect sections if we haven't already
+      if (detectedSectionData === null) {
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = "Detecting Sections...";
+
+        detectedSectionData = await detectSections(file);
+
+        if (detectedSectionData.hasSections) {
+          populateSections(detectedSectionData.sections);
+
+          uploadBtn.textContent = "Generate Tasks";
+
+          alert("Sections detected! Please select your section.");
+          return;
+        }
+
+        sectionContainer.classList.add("hidden");
+      }
+
+      // STAGE 2: Get the selected section
+      let section = "No section information provided";
+
+      if (detectedSectionData.hasSections) {
+        section = sectionSelect.value;
+
+        if (!section) {
+          return alert("Please select your section.");
+        }
+      }
+
+      // STAGE 3: Send syllabus and section for task extraction
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = "Generating Tasks...";
+
+      const formData = new FormData();
+      formData.append("syllabus", file);
+      formData.append("section", section);
+      
+      const dayMatch = section.match(/Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday/i);
+      formData.append("meetingDay", dayMatch ? dayMatch[0] : "");
+
+      const response = await fetch("/chat/upload", {
         method: "POST",
         body: formData
-    })
-  .then(res => res.text())
-  .then(data => {
-   console.log("AI response:", data);
-   alert("Tasks generated:\n" + data);
-    // TODO: parse and display tasks in your to-do list
-  })
-  .catch(err => {
-    console.error("Upload failed:", err);
-    alert("Upload failed.");
-  });
-    const today = new Date();
-    const formatDate = d => d.toLocaleDateString("en-US");
+      });
 
-    tasks.push(
-      { name: "Submit Essay", date: formatDate(today), priority: 1.2, done: false },
-      { name: "Review Notes", date: formatDate(new Date(today.getTime() + 86400000)), priority: 0.8, done: false },
-      { name: "Prepare Presentation", date: formatDate(new Date(today.getTime() + 2 * 86400000)), priority: 0.5, done: false }
-    );
+      const data = await response.text();
 
-    renderTodoList();
+      if (!response.ok) {
+        throw new Error(data || `Upload failed: ${response.status}`);
+      }
+
+      const generatedTasks = JSON.parse(data);
+
+      generatedTasks.forEach(t => {
+        if (!t.dueDate) return; // undated tasks are skipped for now
+        tasks.push({
+          name: t.name,
+          date: new Date(`${t.dueDate}T00:00`).toLocaleDateString("en-US"),
+          priority: t.priority,
+          done: false
+        });
+      });
+      renderTodoList();
+
+      console.log("Generated tasks:", generatedTasks);
+      console.log("Number of tasks:", generatedTasks.length);
+
+      alert(`Successfully extracted ${generatedTasks.length} tasks!`);
+
+    } catch (error) {
+        console.error("Error processing syllabus:", error);
+        alert("Something went wrong: " + error.message);
+
+    } finally {
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = detectedSectionData === null
+            ? "Upload & Parse"
+            : "Generate Tasks";
+    }
   });
 
   document.querySelector("form#preferencesForm").addEventListener("submit", (e) => {

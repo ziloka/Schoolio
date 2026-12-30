@@ -1,17 +1,32 @@
 package com.example.schoolio.controllers;
 
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.http.HttpHeaders;
-import org.springframework.ui.Model;
-import org.springframework.web.bind.annotation.*;
-import org.springframework.web.multipart.MultipartFile;
-import org.springframework.http.ResponseEntity;
-import org.springframework.http.HttpStatus;
+import java.io.IOException;
+import java.io.InputStream;
+import java.security.GeneralSecurityException;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.scheduling.config.Task;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport;
 import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.api.client.json.JsonFactory;
@@ -21,30 +36,22 @@ import com.google.api.services.calendar.model.Event;
 import com.google.api.services.calendar.model.EventDateTime;
 import com.google.auth.http.HttpCredentialsAdapter;
 import com.google.auth.oauth2.GoogleCredentials;
-import com.google.auth.oauth2.ServiceAccountCredentials;
-import com.google.auth.oauth2.UserCredentials;
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.security.GeneralSecurityException;
-import java.time.DayOfWeek;
-import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
-import java.time.format.TextStyle;
-import java.util.Collections;
-import java.util.List;
-import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.ArrayList;
 
 // @SpringBootApplication
+import org.springframework.ai.chat.client.ChatClient;
+
 @RestController
 public class SyllabusController {
 
     private static final String APPLICATION_NAME = "Syllabus to Calendar";
     private static final JsonFactory JSON_FACTORY = GsonFactory.getDefaultInstance();
     private static final List<String> SCOPES = Collections.singletonList("https://www.googleapis.com/auth/calendar.events");
+
+    private final ChatClient chatClient;
+
+    public SyllabusController(ChatClient.Builder chatClientBuilder) {
+        this.chatClient = chatClientBuilder.build();
+    }
 
     @GetMapping("/upload-syllabus")
     public ResponseEntity<String> getUploadSyllabus() {
@@ -61,38 +68,94 @@ public class SyllabusController {
      * @return A ResponseEntity with a success message or an error message.
      */
     @PostMapping("/upload-syllabus")
-    public ResponseEntity<String> uploadSyllabus(@RequestParam("file") MultipartFile file) {
+    public ResponseEntity<String> uploadSyllabus(@RequestParam("file") MultipartFile file, @RequestParam("section") String section) {
         if (file.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Please upload a file.");
+            return ResponseEntity.badRequest().body("Please upload a file.");
         }
 
         try (PDDocument document = PDDocument.load(file.getInputStream())) {
-            PDFTextStripper textStripper = new PDFTextStripper();
-            String text = textStripper.getText(document);
+            // Step 1: Extract text
+            PDFTextStripper stripper = new PDFTextStripper();
+            String syllabusText = stripper.getText(document);
+            String sectionSchedule = extractSectionSchedule(syllabusText);
 
-            // Handle the case where the start date is not provided
-            // LocalDate firstDayOfClass;
-            // if (startDate != null && !startDate.isEmpty()) {
-            //     firstDayOfClass = LocalDate.parse(startDate, DateTimeFormatter.ofPattern("MM-dd-yyyy"));
-            // } else {
-                // Use a default or ask the user for a specific date.
-                // In a production app, you would prompt the user. For this example, we'll use today.
-            LocalDate firstDayOfClass = LocalDate.now();
-//            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Start date not provided. Please provide the first day of class in MM-dd-yyyy format.");
-            // }
+            // Step 2: Build AI prompt
+            String promptText = """
+                You are a syllabus parser. 
+                Extract all assignments, projects, exams, and quizzes from the syllabus. 
+                Return them ONLY as JSON in this format:
+                [
+                { "title": "Assignment 1", "dueDate": "2025-09-20", "priority": 6 },
+                { "title": "Quiz 1", "dueDate": "2025-09-25", "priority": 4 }
+                ]
 
-            // Create Google Calendar service and create events
+                Syllabus:
+                """ + syllabusText;
+
+            Prompt prompt = new Prompt(new UserMessage(promptText));
+            ChatResponse response = chatClient.prompt(prompt).call().chatResponse();
+            String resultJson = response.getResult().getOutput().getText();
+
+            // Step 3: Parse JSON into Java objects
+            ObjectMapper mapper = new ObjectMapper();
+            List<Task> tasks = mapper.readValue(resultJson, new TypeReference<List<Task>>() {});
+
+            // Step 4: Create Google Calendar events
             Calendar calendarService = getCalendarService();
-            List<String> eventIds = createEventsFromSyllabus(text, firstDayOfClass, calendarService);
+            for (Task task : tasks) {
+                Event event = new Event()
+                    .setSummary(task.getTitle())
+                    .setDescription("Priority: " + task.getPriority());
 
-            return ResponseEntity.status(HttpStatus.OK).body("Successfully created " + eventIds.size() + " events.");
+                EventDateTime due = new EventDateTime()
+                    .setDate(new com.google.api.client.util.DateTime(task.getDueDate()));
+                event.setStart(due).setEnd(due);
 
-        } catch (IOException e) {
-            System.err.println("Error reading PDF file: " + e.getMessage());
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error processing file.");
-        } catch (GeneralSecurityException e) {
-            System.err.println("Google API authentication error: " + e.getMessage());
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Authentication failed with Google API.");
+                calendarService.events().insert("primary", event).execute();
+            }
+
+            return ResponseEntity.ok("Successfully created " + tasks.size() + " events!");
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            return ResponseEntity.status(500).body("Error: " + e.getMessage());
+        }
+    }
+
+    private String extractSectionSchedule(String syllabusText) {
+        Pattern schedulePattern = Pattern.compile(
+            "(?is)(?:course\\s+)?schedule\\s*:?[ \\t]*\\R(.*?)(?=\\R\\s*[A-Z][^\\R]{0,60}\\R|\\z)");
+        Matcher matcher = schedulePattern.matcher(syllabusText);
+        return matcher.find() ? matcher.group(1).trim() : syllabusText;
+    }
+
+    static class Task {
+        private String title;
+        private String dueDate;
+        private String priority;
+
+        public String getTitle() {
+            return title;
+        }
+
+        public void setTitle(String title) {
+            this.title = title;
+        }
+
+        public String getDueDate() {
+            return dueDate;
+        }
+
+        public void setDueDate(String dueDate) {
+            this.dueDate = dueDate;
+        }
+
+        public String getPriority() {
+            return priority;
+        }
+
+        public void setPriority(String priority) {
+            this.priority = priority;
         }
     }
 

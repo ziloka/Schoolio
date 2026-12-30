@@ -1,3 +1,5 @@
-spring.ai.openai.api-key=_
-spring.ai.openai.base-url=https://api.groq.com/openai/v1
+spring.ai.openai.api-key=${GROQ_API_KEY}
+spring.ai.openai.base-url=https://api.groq.com/openai
+spring.ai.openai.chat.options.model=openai/gpt-oss-20b
+spring.ai.openai.chat.options.max-tokens=2500
 management.endpoints.web.exposure.include=mappings
